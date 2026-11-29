@@ -61,6 +61,11 @@ A note you send while a Claude run works reaches Claude at its next step,
 beside the result of the tool call in progress, the way a message typed into
 Claude Code mid-turn does. It does not wait for the turn to end.
 
+A note can carry pictures: paste, drop or attach them while the run works, and
+they reach Claude in the same message as the note's words. Pictures sent with
+nothing written are a note of their own. Only Claude runs take pictures in a
+note; with another provider, send them with your next message.
+
 Under the run, each note shows where it is:
 
 - **Queued** until Claude Code puts it in front of the model. Roqer starts
@@ -76,6 +81,27 @@ Under the run, each note shows where it is:
   with no run to show it.
 
 Other providers take notes when their turn ends, as before.
+
+## Editing or sending a message again
+
+The chat's last message can be taken back while nothing runs on the chat:
+
+- **Edit**, under that message, puts its words back in the message box, with
+  its quotes as quote rows, to be changed and sent.
+- **Send again**, the arrow beside Copy under the reply to it, sends the same
+  words again for a new reply.
+
+Either way the message and the reply after it leave the chat, after a
+confirmation when a reply would be lost. What that reply changed in Studio is
+not undone, and files sent with the message are not kept: attach them again
+before sending.
+
+Taking a message back also forgets the chat's saved Claude Code conversation,
+since it still holds the exchange being taken back, and with it any summary
+Claude's `/compact` wrote there. The next run starts a new conversation from
+what the chat now says, and from Roqer's own record of it when it was
+compacted that way. A message a compact has already folded
+into that record can no longer be taken back.
 
 ## Compacting
 
