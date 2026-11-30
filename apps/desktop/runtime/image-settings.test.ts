@@ -104,3 +104,10 @@ test("the ChatGPT plan needs no key and names no model", async () => withStore(a
   assert.equal(back.state, "missing", "OpenAI still needs its key");
   assert.equal(back.model, "gpt-image-1");
 }));
+
+test("the Google plan needs no key and names no model either", async () => withStore(async (store) => {
+  const google = await store.save({ source: "antigravity", enabled: true });
+  assert.equal(google.state, "ready");
+  assert.equal(google.model, "antigravity-image-tool");
+  assert.match(google.message, /^On: the agent can ask your Google plan for images through Antigravity's image tool/);
+}));

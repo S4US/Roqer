@@ -21,6 +21,7 @@ const draftFrom = (settings: ImageSettingsView): Draft => ({
 const QUALITY_LABELS: Record<ImageQuality, string> = { low: "Low (drafts)", medium: "Medium", high: "High (settled textures)" };
 
 function sourceSummary(settings: ImageSettingsView): string {
+  if (settings.source === "antigravity") return "Google plan, through Antigravity's image tool · no key needed · opaque pictures only";
   if (imageSourceIsSubscription(settings.source)) return "ChatGPT plan, through Codex's image tool · no key needed";
   const where = settings.source === "openai-compatible" ? settings.baseUrl : imageSourceLabel(settings.source);
   return `${settings.model} at ${where} · ${settings.hasKey ? "key saved" : "no key"} · quality ${settings.quality}`;
@@ -31,6 +32,7 @@ const KEY_HINTS: Record<ImageSourceKind, string> = {
   openrouter: "(from openrouter.ai → Keys)",
   "openai-compatible": "(if the server needs one)",
   chatgpt: "",
+  antigravity: "",
 };
 
 /** Moving between sources: each takes its own address and model unless the user typed one for it. */
@@ -111,6 +113,7 @@ export function ImageSettings() {
             if (isImageSourceKind(event.target.value)) setDraft(switchSource(draft, event.target.value));
           }}>
             <option value="chatgpt">ChatGPT plan (no key)</option>
+            <option value="antigravity">Google plan through Antigravity (no key)</option>
             <option value="openai">OpenAI</option>
             <option value="openrouter">OpenRouter</option>
             <option value="openai-compatible">OpenAI-compatible server</option>
@@ -120,7 +123,8 @@ export function ImageSettings() {
           <input value={draft.model} spellCheck={false} placeholder={defaultImageModel(draft.source) ?? "flux"} onChange={(event) => setDraft({ ...draft, model: event.target.value })} />
         </label>}
       </div>
-      {subscription && <p className="custom-hint">Pictures come from the ChatGPT account connected under Models, through Codex's own image tool, with no API key. Each one counts against your plan's image allowance, as a picture made in ChatGPT does. Codex runs for the call with its other tools off. Pictures come back as transparent PNGs, scaled to the size the agent asked for.</p>}
+      {draft.source === "antigravity" && <p className="custom-hint">Pictures come from the Google account connected under Models, through Antigravity's own image tool, with no API key. Each one counts against your Google plan. Antigravity runs for the call with its other tools off. Its pictures are opaque: light on black, decals and tiles work, transparent particles and icons do not. Google has not said clearly whether its consumer plans allow another app to drive Antigravity this way.</p>}
+      {draft.source === "chatgpt" && <p className="custom-hint">Pictures come from the ChatGPT account connected under Models, through Codex's own image tool, with no API key. Each one counts against your plan's image allowance, as a picture made in ChatGPT does. Codex runs for the call with its other tools off. Pictures come back as transparent PNGs, scaled to the size the agent asked for.</p>}
       {compatible && <label className="custom-field"><span>Address (the /v1 base, with /images/generations under it)</span>
         <input value={draft.baseUrl} spellCheck={false} placeholder="http://localhost:8000/v1" onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })} />
       </label>}

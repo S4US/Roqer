@@ -2,8 +2,9 @@
 
 Roqer can ask an image model for the flat pictures an effect or an interface
 needs: particle sprites and light textures, UI icons and item art, decals and
-signs, and tileable surface textures. You bring the model: the ChatGPT plan
-you connected in Roqer, with no key; OpenAI's image API with your own key; or
+signs, and tileable surface textures. You bring the model: the ChatGPT or
+Google plan you connected in Roqer, with no key; OpenAI's image API with your
+own key; or
 any server that speaks the same `/images/generations` API, such as a local
 one. The agent writes the prompt, Roqer makes the call,
 measures what comes back, shows it to the agent and to you, and the agent
@@ -19,6 +20,9 @@ across frames) and effect meshes still come from
   - the ChatGPT account connected under **Models**, through Codex's own image
     tool. No key: each picture counts against your plan's image allowance, as
     a picture made in ChatGPT does (see [The ChatGPT plan](#the-chatgpt-plan));
+  - the Google account connected under **Models**, through Antigravity's own
+    image tool. No key either, but opaque pictures only (see
+    [The Google plan](#the-google-plan));
   - an OpenAI API key that may use the Images API (the default model is
     `gpt-image-1`);
   - an OpenRouter key, with any model in OpenRouter's image list (the
@@ -36,11 +40,13 @@ across frames) and effect meshes still come from
 ## Turn it on
 
 1. Open **Settings → Images** in Roqer.
-2. Click **Change** and choose **ChatGPT plan (no key)**, **OpenAI**,
+2. Click **Change** and choose **ChatGPT plan (no key)**, **Google plan
+   through Antigravity (no key)**, **OpenAI**,
    **OpenRouter** or **OpenAI-compatible server**. For the last three, name the
    model, paste the key, and pick a default quality. **Save**.
 3. **Test** asks without making a picture. For the ChatGPT plan it asks Codex
-   whether ChatGPT is connected and its plan can make pictures. For a server it
+   whether ChatGPT is connected and its plan can make pictures; for the Google
+   plan, whether Antigravity is connected. For a server it
    asks about the model; for OpenRouter it also says what the model takes: a
    transparent background, a quality, how many pictures a call, reference
    pictures.
@@ -97,6 +103,34 @@ picture down to the size the call asked for, keeping its transparency. It takes
 no quality setting, so the agent's quality is ignored. A reference picture is
 passed to it as a picture to vary. When the plan's image allowance runs out,
 the agent is told so, with when it resets if Codex says.
+
+## The Google plan
+
+Antigravity's runs in Roqer refuse every built-in Antigravity tool. An image
+call from the Google plan gets an `agy` process of its own, in a private home
+like a run's (see [configuration](configuration.md)), whose gate lets through
+only Antigravity's `image-generator` subagent and the `generate_image` tool it
+draws with. The shell, file writes, the web and any other subagent stay
+refused, and the home has none of Roqer's Studio tools. Each picture gets its
+own process. The picture is taken from the conversation folder inside that
+home, never from a path the model wrote, and the home is deleted afterwards.
+When the subagent draws more than once, its last picture is kept.
+
+Antigravity's image tool draws opaque JPEG pictures, 1024 pixels square;
+asked for transparency, it paints a checkerboard into the picture. So this
+source makes `light` pictures on black, which add light with `LightEmission`
+1, and opaque decals and tiles. It refuses a transparent picture (`matter`,
+`icon`, or any call with a transparent background) and tells the agent so,
+rather than return one that only looks transparent. Roqer turns each picture
+into a PNG at the size the call asked for.
+
+Google has not said clearly whether its consumer plans allow another app to
+drive the Antigravity CLI. Its forum has a staff answer that a local,
+single-user app running the unmodified CLI is permitted, and other answers
+that wrapping the CLI in third-party apps breaks the terms. Choosing this
+source is the same decision as connecting Antigravity for runs. An AI Studio
+API key, through the OpenAI-compatible or OpenRouter source, avoids the
+question.
 
 ## What Roqer checks
 

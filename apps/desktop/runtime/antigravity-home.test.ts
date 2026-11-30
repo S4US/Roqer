@@ -208,3 +208,33 @@ test("a home made with web search on lets Antigravity's search tool through the 
     await plain.remove();
   }
 });
+
+test("only an image home lets the image subagent and its tool through, and nothing else new", async () => {
+  const call = (name: string, args: Record<string, unknown>) => ({ conversationId: "c", stepIdx: 1, toolCall: { name, args } });
+  const images = await createAntigravityHome({ imageGeneration: true });
+  try {
+    assert.equal(decision((await runGate(images.home, call("invoke_subagent", { TypeName: "image-generator", Prompt: "a ring" }))).stdout), null);
+    assert.equal(decision((await runGate(images.home, call("generate_image", { Prompt: "a ring", ImageName: "ring" }))).stdout), null);
+    for (const [name, args] of [
+      ["invoke_subagent", { TypeName: "general", Prompt: "do anything" }],
+      ["run_command", { CommandLine: "echo hi" }],
+      ["write_to_file", { TargetFile: "x.txt" }],
+      ["search_web", { query: "roblox" }],
+    ] as const) {
+      assert.equal(decision((await runGate(images.home, call(name, args))).stdout)?.decision, "deny", `${name} stays refused`);
+    }
+    const settings = await readJson(path.join(images.home, ".gemini", "antigravity-cli", "settings.json"));
+    const permissions = settings.permissions as { allow: string[]; deny: string[] };
+    assert.ok(permissions.allow.includes("generate_image"));
+    assert.ok(permissions.deny.includes("command(*)"), "the shell stays denied");
+  } finally {
+    await images.remove();
+  }
+  const run = await createAntigravityHome({ mcp: MCP });
+  try {
+    assert.equal(decision((await runGate(run.home, call("generate_image", { Prompt: "a ring" }))).stdout)?.decision, "deny", "a run's home never draws");
+    assert.equal(decision((await runGate(run.home, call("invoke_subagent", { TypeName: "image-generator" }))).stdout)?.decision, "deny");
+  } finally {
+    await run.remove();
+  }
+});

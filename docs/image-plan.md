@@ -96,7 +96,10 @@ export type ImageSource = { generate(request: ImageRequest, signal: AbortSignal)
 - **`codex-images.ts`:** built after the spike below answered yes: the item
   carries the PNG as base64, the read-only sandbox is enough, and Codex
   reports image support through `modelProvider/capabilities/read`. See
-  [The ChatGPT plan](images.md#the-chatgpt-plan). The spike as first written: A second app-server process started with
+  [The ChatGPT plan](images.md#the-chatgpt-plan). `antigravity-images.ts`
+  followed: Antigravity draws through an `image-generator` subagent, in opaque
+  JPEGs only; see [The Google plan](images.md#the-google-plan). The spike as
+  first written: A second app-server process started with
   Roqer's lockdown list except `image_generation`, a thread with no dynamic
   tools, a workspace-write sandbox whose cwd is the job folder, one turn
   carrying the prompt, and the PNG collected from the folder or from the

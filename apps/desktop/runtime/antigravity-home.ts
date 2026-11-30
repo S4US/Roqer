@@ -53,6 +53,15 @@ export const GATE_REFUSAL_PREFIX = "Roqer allows only its own tools here";
 export const ANTIGRAVITY_WEB_SEARCH_TOOLS: readonly string[] = ["search_web", "google_web_search"];
 
 /**
+ * Antigravity's own picture making: the `generate_image` tool lives in an
+ * `image-generator` subagent the model starts. Only the image source's homes
+ * let these two through (see `image-sources/antigravity-images.ts`); a run's
+ * home never does.
+ */
+export const ANTIGRAVITY_IMAGE_SUBAGENT = "image-generator";
+export const ANTIGRAVITY_IMAGE_TOOL = "generate_image";
+
+/**
  * Permission rules for every Roqer-owned home. Deny beats allow in `agy`, so
  * nothing here may deny what `allow` grants. Reads are left at the default:
  * `agy` reads the schemas of an MCP server's tools from a file in the home
@@ -64,6 +73,8 @@ export function antigravitySettings(options: {
   carried?: Readonly<Record<string, boolean>>;
   /** Folders outside the workspace the agent may read: `agy`'s own saved tool images. */
   readable?: readonly string[];
+  /** Let the image subagent and its tool run: the image source's home only. */
+  imageGeneration?: boolean;
 }): Record<string, unknown> {
   return {
     ...options.carried,
@@ -73,6 +84,7 @@ export function antigravitySettings(options: {
       allow: [
         ...(options.mcp ? [`mcp(${ANTIGRAVITY_MCP_SERVER_NAME}/*)`] : []),
         ...(options.readable ?? []).map((directory) => `read_file(${directory})`),
+        ...(options.imageGeneration === true ? ["invoke_subagent", "invoke_subagent(*)", ANTIGRAVITY_IMAGE_TOOL, `${ANTIGRAVITY_IMAGE_TOOL}(*)`] : []),
       ],
       deny: ["command(*)", "unsandboxed(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
     },
@@ -142,6 +154,9 @@ try {
     // A tool schema, a saved tool image, or a picture the user attached.
   } else if (Array.isArray(config.webSearchTools) && config.webSearchTools.includes(name)) {
     // Web search, which the user turned on for this chat; Roqer shows each one.
+  } else if (config.imageGeneration === true && (name === ${JSON.stringify(ANTIGRAVITY_IMAGE_TOOL)} ||
+    (name === "invoke_subagent" && args.TypeName === ${JSON.stringify(ANTIGRAVITY_IMAGE_SUBAGENT)}))) {
+    // The image source's own home: the image subagent and the one tool it draws with.
   } else if (name === "call_mcp_tool") {
     refuse("only the " + JSON.stringify(config.server) + " MCP server is available.");
   } else {
@@ -228,6 +243,8 @@ export type AntigravityHomeOptions = {
   userHome?: string;
   /** Let the agent use Antigravity's own web search: the user turned it on for the chat. */
   webSearch?: boolean;
+  /** Let the image subagent and `generate_image` run: for the image source's process, never a run's. */
+  imageGeneration?: boolean;
 };
 
 export type AntigravityHome = {
@@ -271,7 +288,8 @@ export async function createAntigravityHome(options: AntigravityHomeOptions = {}
     const readable = readableDirectories({ home, workspace, remove, webSearch });
 
     const carried = await readCarriedSettings(options.userHome ?? os.homedir());
-    await writePrivate(path.join(cli, "settings.json"), JSON.stringify(antigravitySettings({ mcp: options.mcp !== undefined, carried, readable })));
+    const imageGeneration = options.imageGeneration === true;
+    await writePrivate(path.join(cli, "settings.json"), JSON.stringify(antigravitySettings({ mcp: options.mcp !== undefined, carried, readable, imageGeneration })));
     await writePrivate(path.join(config, "mcp_config.json"), JSON.stringify({
       mcpServers: options.mcp === undefined ? {} : {
         [ANTIGRAVITY_MCP_SERVER_NAME]: { url: options.mcp.url, headers: { Authorization: `Bearer ${options.mcp.token}` } },
@@ -284,6 +302,7 @@ export async function createAntigravityHome(options: AntigravityHomeOptions = {}
       server: ANTIGRAVITY_MCP_SERVER_NAME,
       readable,
       webSearchTools: webSearch ? ANTIGRAVITY_WEB_SEARCH_TOOLS : [],
+      imageGeneration,
     }));
     await fs.writeFile(path.join(config, wrapper.file), wrapper.text, { encoding: "utf8", mode: 0o700 });
     await writePrivate(path.join(config, "hooks.json"), JSON.stringify({
