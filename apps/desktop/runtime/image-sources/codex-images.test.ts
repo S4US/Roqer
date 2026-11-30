@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -199,4 +199,23 @@ test("Test asks Codex whether the plan can make pictures, and makes none", async
   assert.equal((await checkCodexImages(() => refused.client)).ok, false);
   const signedOut = fakeCodex([], { status: { kind: "signed-out", message: "Signed out." } });
   assert.match((await checkCodexImages(() => signedOut.client)).message, /not connected/);
+});
+
+test("Codex's copy is found through a linked data folder too", async () => {
+  const root = await mkdtemp(join(tmpdir(), "roqer-codex-link-"));
+  try {
+    const real = join(root, "real-home");
+    const folder = join(real, "generated_images", "thread");
+    await mkdir(folder, { recursive: true });
+    const saved = join(folder, "one.png");
+    await writeFile(saved, "x");
+    const linked = join(root, "linked-home");
+    await symlink(real, linked, "junction");
+    // Roqer knows the home by its link; Codex reports the real path.
+    const codex = fakeCodex([picture(saved)]);
+    await new CodexImageSource({ createClient: () => codex.client, codexHome: linked, convert }).generate(request, new AbortController().signal);
+    assert.equal(existsSync(saved), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

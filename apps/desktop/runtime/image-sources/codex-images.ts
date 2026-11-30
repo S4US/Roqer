@@ -149,8 +149,11 @@ export class CodexImageSource implements ImageSource {
   /** Remove Codex's own copy of a picture, only from its images folder under Roqer's Codex home. */
   private async forget(savedPath: string | undefined): Promise<void> {
     if (savedPath === undefined || this.options.codexHome === undefined) return;
-    const folder = path.join(this.options.codexHome, "generated_images");
-    if (!isWithin(savedPath, folder)) return;
+    // Compared by real path: Codex reports the resolved one, and the data
+    // folder may be reached through a link.
+    const real = (target: string) => fs.realpath(target).catch(() => path.resolve(target));
+    const folder = await real(path.join(this.options.codexHome, "generated_images"));
+    if (!isWithin(await real(savedPath), folder)) return;
     await fs.rm(savedPath, { force: true }).catch(() => undefined);
     // The thread's folder goes too once it is empty.
     await fs.rmdir(path.dirname(savedPath)).catch(() => undefined);
