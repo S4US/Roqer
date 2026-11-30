@@ -63,10 +63,11 @@ export function defaultSize(kind: ImageKind): ImageSize {
 
 /**
  * Where pictures come from: OpenAI's image API; OpenRouter's image API, which
- * fronts many image models under one key; or any server that speaks OpenAI's
- * shape (a local one included).
+ * fronts many image models under one key; any server that speaks OpenAI's
+ * shape (a local one included); or the ChatGPT plan connected in Roqer,
+ * through Codex's own image tool, with no key.
  */
-export const IMAGE_SOURCE_KINDS = ["openai", "openrouter", "openai-compatible"] as const;
+export const IMAGE_SOURCE_KINDS = ["openai", "openrouter", "openai-compatible", "chatgpt"] as const;
 export type ImageSourceKind = typeof IMAGE_SOURCE_KINDS[number];
 export const isImageSourceKind = (value: unknown): value is ImageSourceKind => IMAGE_SOURCE_KINDS.includes(value as ImageSourceKind);
 
@@ -75,6 +76,12 @@ export const DEFAULT_IMAGE_MODEL = "gpt-image-1";
 export const DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 /** OpenAI's image model through OpenRouter: it takes a transparent background, which the light and matter kinds need. */
 export const DEFAULT_OPENROUTER_MODEL = "openai/gpt-image-1";
+/**
+ * What the settings keep as the model of the ChatGPT source. ChatGPT's image
+ * tool has no choice of model; the call is driven by the account's default
+ * Codex model, read when it is made.
+ */
+export const CHATGPT_IMAGE_MODEL = "chatgpt-image-tool";
 
 /** The address a source is reached at unless the user names one; a compatible server has no default. */
 export function defaultImageBaseUrl(source: ImageSourceKind): string | undefined {
@@ -82,7 +89,12 @@ export function defaultImageBaseUrl(source: ImageSourceKind): string | undefined
 }
 
 export function defaultImageModel(source: ImageSourceKind): string | undefined {
-  return source === "openai" ? DEFAULT_IMAGE_MODEL : source === "openrouter" ? DEFAULT_OPENROUTER_MODEL : undefined;
+  return source === "openai" ? DEFAULT_IMAGE_MODEL : source === "openrouter" ? DEFAULT_OPENROUTER_MODEL : source === "chatgpt" ? CHATGPT_IMAGE_MODEL : undefined;
+}
+
+/** Whether the source runs on a subscription connected in Roqer rather than on a server and model the user names. */
+export function imageSourceIsSubscription(source: ImageSourceKind): boolean {
+  return source === "chatgpt";
 }
 
 /** OpenAI and OpenRouter refuse a call without a key; a server of the user's own may take none. */
@@ -91,7 +103,7 @@ export function imageSourceNeedsKey(source: ImageSourceKind): boolean {
 }
 
 export function imageSourceLabel(source: ImageSourceKind): string {
-  return source === "openai" ? "OpenAI" : source === "openrouter" ? "OpenRouter" : "the image server";
+  return source === "openai" ? "OpenAI" : source === "openrouter" ? "OpenRouter" : source === "chatgpt" ? "your ChatGPT plan" : "the image server";
 }
 export const MAX_IMAGE_MODEL_CHARS = 100;
 /** Keys run to a couple of hundred characters; this bounds what is kept, not what is typical. */

@@ -36,6 +36,12 @@ export type CodexAppServerOptions = {
    * the user's own `~/.codex`. See `codexChildEnvironment`.
    */
   codexHome?: string;
+  /**
+   * Leave Codex's own image generation on, everything else still locked.
+   * Only the image source sets it, on a process of its own that runs no
+   * Studio tools (see `codex-images.ts`).
+   */
+  imageGeneration?: boolean;
   spawnProcess?: () => ChildProcessWithoutNullStreams;
 };
 
@@ -80,8 +86,13 @@ export const CODEX_LOCKDOWN_ARGS: readonly string[] = [
   ...CODEX_DISABLED_SETTINGS.flatMap((setting) => ["-c", setting]),
 ];
 
-export function codexAppServerArgs(): string[] {
-  return ["app-server", ...CODEX_LOCKDOWN_ARGS, "--stdio"];
+export function codexAppServerArgs(options: { imageGeneration?: boolean } = {}): string[] {
+  if (options.imageGeneration !== true) return ["app-server", ...CODEX_LOCKDOWN_ARGS, "--stdio"];
+  const lockdown = [
+    ...CODEX_DISABLED_FEATURES.filter((feature) => feature !== "image_generation").flatMap((feature) => ["-c", `features.${feature}=false`]),
+    ...CODEX_DISABLED_SETTINGS.flatMap((setting) => ["-c", setting]),
+  ];
+  return ["app-server", ...lockdown, "--stdio"];
 }
 
 /**
@@ -130,6 +141,7 @@ export class CodexAppServerClient {
   private readonly executable?: string;
   private readonly cwd?: string;
   private readonly codexHome?: string;
+  private readonly imageGeneration: boolean;
   private readonly spawnProcess?: () => ChildProcessWithoutNullStreams;
 
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -147,6 +159,7 @@ export class CodexAppServerClient {
     this.executable = options.executable;
     this.cwd = options.cwd;
     this.codexHome = options.codexHome;
+    this.imageGeneration = options.imageGeneration === true;
     this.spawnProcess = options.spawnProcess;
   }
 
@@ -363,7 +376,7 @@ export class CodexAppServerClient {
     // Codex refuses a CODEX_HOME that does not exist yet.
     if (this.codexHome !== undefined && !this.spawnProcess) mkdirSync(this.codexHome, { recursive: true });
     const executable = this.spawnProcess ? undefined : await resolveCodexExecutable({ executable: this.executable });
-    const child = this.spawnProcess?.() ?? spawn(executable!, codexAppServerArgs(), {
+    const child = this.spawnProcess?.() ?? spawn(executable!, codexAppServerArgs({ imageGeneration: this.imageGeneration }), {
       cwd: this.cwd,
       env: childEnvironment,
       shell: false,

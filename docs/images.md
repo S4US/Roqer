@@ -2,9 +2,10 @@
 
 Roqer can ask an image model for the flat pictures an effect or an interface
 needs: particle sprites and light textures, UI icons and item art, decals and
-signs, and tileable surface textures. You bring the model: OpenAI's image API
-with your own key, or any server that speaks the same `/images/generations`
-API, such as a local one. The agent writes the prompt, Roqer makes the call,
+signs, and tileable surface textures. You bring the model: the ChatGPT plan
+you connected in Roqer, with no key; OpenAI's image API with your own key; or
+any server that speaks the same `/images/generations` API, such as a local
+one. The agent writes the prompt, Roqer makes the call,
 measures what comes back, shows it to the agent and to you, and the agent
 then previews it in Studio and uploads it when it is right.
 
@@ -15,6 +16,9 @@ across frames) and effect meshes still come from
 ## What you need
 
 - **An image model.** One of:
+  - the ChatGPT account connected under **Models**, through Codex's own image
+    tool. No key: each picture counts against your plan's image allowance, as
+    a picture made in ChatGPT does (see [The ChatGPT plan](#the-chatgpt-plan));
   - an OpenAI API key that may use the Images API (the default model is
     `gpt-image-1`);
   - an OpenRouter key, with any model in OpenRouter's image list (the
@@ -32,12 +36,14 @@ across frames) and effect meshes still come from
 ## Turn it on
 
 1. Open **Settings → Images** in Roqer.
-2. Click **Change**, choose **OpenAI**, **OpenRouter** or **OpenAI-compatible
-   server**, name the model, paste the key, and pick a default quality.
-   **Save**.
-3. **Test** asks the server about the model without making a picture. For
-   OpenRouter it also says what the model takes: a transparent background, a
-   quality, how many pictures a call, reference pictures.
+2. Click **Change** and choose **ChatGPT plan (no key)**, **OpenAI**,
+   **OpenRouter** or **OpenAI-compatible server**. For the last three, name the
+   model, paste the key, and pick a default quality. **Save**.
+3. **Test** asks without making a picture. For the ChatGPT plan it asks Codex
+   whether ChatGPT is connected and its plan can make pictures. For a server it
+   asks about the model; for OpenRouter it also says what the model takes: a
+   transparent background, a quality, how many pictures a call, reference
+   pictures.
 4. Turn on **Generate images**.
 
 While it is on with what it needs, the agent is offered an `image` tool.
@@ -69,6 +75,28 @@ rewording the provider made, and for each picture the file's path and what
 Roqer measured. One picture is attached as a preview, or a review sheet when
 the call made several. Transparent pictures are shown over a dark ground, the
 way they will glow in a game.
+
+## The ChatGPT plan
+
+Roqer's runs keep Codex's own image tool off, like every built-in Codex tool,
+because it would act outside Roqer's approvals. An image call from the ChatGPT
+plan instead gets a Codex process of its own, on Roqer's Codex home and
+sign-in, with:
+
+- every other built-in Codex tool still off, a read-only sandbox, and none of
+  Roqer's Studio tools;
+- one conversation per picture, asked for exactly that picture, driven by the
+  account's default model at its lightest effort. Codex's image tool draws it
+  either way;
+- the picture read from Codex's answer itself, never from a path, and Codex's
+  own copy under its home removed once read. A second picture in the same
+  answer is not kept, and anything else Codex starts ends the call.
+
+The image tool draws at its own size, 1254 pixels square, so Roqer scales each
+picture down to the size the call asked for, keeping its transparency. It takes
+no quality setting, so the agent's quality is ignored. A reference picture is
+passed to it as a picture to vary. When the plan's image allowance runs out,
+the agent is told so, with when it resets if Codex says.
 
 ## What Roqer checks
 
