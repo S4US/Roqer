@@ -101,7 +101,8 @@ function isWithin(file: string, directory: string): boolean {
   return process.platform === "win32" ? target.toLowerCase().startsWith(root.toLowerCase()) : target.startsWith(root);
 }
 
-type Drawn = { bytes: Buffer; revisedPrompt?: string; savedPath?: string };
+/** One picture: inline, or (sent by file id) only as Codex's saved copy. */
+type Drawn = { bytes?: Buffer; revisedPrompt?: string; savedPath?: string };
 
 export class CodexImageSource implements ImageSource {
   readonly label = "ChatGPT";
@@ -128,14 +129,25 @@ export class CodexImageSource implements ImageSource {
         await fs.writeFile(referencePath, request.reference.bytes);
       }
       // One thread per picture, side by side: each is asked for one, so the count is exact.
-      const drawn = await Promise.all(Array.from({ length: request.count }, () =>
+      const settled = await Promise.allSettled(Array.from({ length: request.count }, () =>
         this.drawOne(client, request, driver, referencePath, referenceFolder ?? os.tmpdir(), signal)));
+      const drawn = settled.flatMap((outcome) => outcome.status === "fulfilled" ? [outcome.value] : []);
       const images: Buffer[] = [];
-      for (const picture of drawn) {
-        const converted = this.options.convert(picture.bytes, request.size);
-        if (converted === undefined) throw new Error("ChatGPT sent a picture Roqer could not read.");
-        images.push(converted);
-        await this.forget(picture.savedPath);
+      try {
+        for (const picture of drawn) {
+          const bytes = picture.bytes ?? await this.readSaved(picture.savedPath);
+          const converted = bytes === undefined ? undefined : this.options.convert(bytes, request.size);
+          if (converted !== undefined) images.push(converted);
+        }
+      } finally {
+        for (const picture of drawn) await this.forget(picture.savedPath);
+      }
+      // A picture already drawn is spent on the plan, so it is returned even
+      // when another failed; the call fails only when nothing came of it.
+      if (images.length === 0) {
+        const failed = settled.find((outcome) => outcome.status === "rejected");
+        if (failed !== undefined) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
+        throw new Error("ChatGPT sent a picture Roqer could not read.");
       }
       const revisedPrompt = drawn.find((picture) => picture.revisedPrompt !== undefined)?.revisedPrompt;
       return { images, model: `ChatGPT image generation (${driver.model})`, ...(revisedPrompt === undefined ? {} : { revisedPrompt }) };
@@ -146,14 +158,27 @@ export class CodexImageSource implements ImageSource {
     }
   }
 
+  /**
+   * Whether a path Codex reported lies in its images folder under Roqer's
+   * Codex home: the only place this source reads or removes. Compared by real
+   * path, because Codex reports the resolved one and the data folder may be
+   * reached through a link.
+   */
+  private async inImagesFolder(savedPath: string | undefined): Promise<boolean> {
+    if (savedPath === undefined || this.options.codexHome === undefined) return false;
+    const real = (target: string) => fs.realpath(target).catch(() => path.resolve(target));
+    return isWithin(await real(savedPath), await real(path.join(this.options.codexHome, "generated_images")));
+  }
+
+  /** A picture Codex sent by file id rather than inline: its saved copy. */
+  private async readSaved(savedPath: string | undefined): Promise<Buffer | undefined> {
+    if (savedPath === undefined || !await this.inImagesFolder(savedPath)) return undefined;
+    return fs.readFile(savedPath).catch(() => undefined);
+  }
+
   /** Remove Codex's own copy of a picture, only from its images folder under Roqer's Codex home. */
   private async forget(savedPath: string | undefined): Promise<void> {
-    if (savedPath === undefined || this.options.codexHome === undefined) return;
-    // Compared by real path: Codex reports the resolved one, and the data
-    // folder may be reached through a link.
-    const real = (target: string) => fs.realpath(target).catch(() => path.resolve(target));
-    const folder = await real(path.join(this.options.codexHome, "generated_images"));
-    if (!isWithin(await real(savedPath), folder)) return;
+    if (savedPath === undefined || !await this.inImagesFolder(savedPath)) return;
     await fs.rm(savedPath, { force: true }).catch(() => undefined);
     // The thread's folder goes too once it is empty.
     await fs.rmdir(path.dirname(savedPath)).catch(() => undefined);
@@ -212,9 +237,10 @@ export class CodexImageSource implements ImageSource {
         if (item.type !== "imageGeneration") return;
         if (item.failure !== null && item.failure !== undefined) failure = failureMessage(item.failure);
         // The first picture is the one asked for; a second one is not kept.
-        else if (picture === undefined && typeof item.result === "string" && item.result !== "") {
+        // One sent by file id rather than inline is read from its saved copy.
+        else if (picture === undefined && ((typeof item.result === "string" && item.result !== "") || typeof item.savedPath === "string")) {
           picture = {
-            bytes: Buffer.from(item.result, "base64"),
+            ...(typeof item.result === "string" && item.result !== "" ? { bytes: Buffer.from(item.result, "base64") } : {}),
             ...(typeof item.revisedPrompt === "string" && item.revisedPrompt !== "" ? { revisedPrompt: item.revisedPrompt } : {}),
             ...(typeof item.savedPath === "string" ? { savedPath: item.savedPath } : {}),
           };

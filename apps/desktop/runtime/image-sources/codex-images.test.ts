@@ -219,3 +219,48 @@ test("Codex's copy is found through a linked data folder too", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("when one of two pictures fails, the one drawn is still returned, and Codex's copies go", async () => {
+  const home = await mkdtemp(join(tmpdir(), "roqer-codex-partial-"));
+  try {
+    const folder = join(home, "generated_images", "thread");
+    await mkdir(folder, { recursive: true });
+    const saved = join(folder, "one.png");
+    await writeFile(saved, "x");
+    const codex = fakeCodex([picture(saved, "kept"), (threadId, emit) => {
+      emit("item/completed", { threadId, item: { type: "agentMessage", text: "I will not draw that." } });
+      emit("turn/completed", { threadId, turn: { status: "completed" } });
+    }]);
+    const made = await new CodexImageSource({ createClient: () => codex.client, codexHome: home, convert })
+      .generate({ ...request, count: 2 }, new AbortController().signal);
+    assert.deepEqual(made.images.map(String), ["1024x1024:kept"], "the plan paid for it, so it is kept");
+    assert.equal(existsSync(saved), false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("a picture sent by file id is read from Codex's saved copy, inside its images folder only", async () => {
+  const home = await mkdtemp(join(tmpdir(), "roqer-codex-fileid-"));
+  try {
+    const folder = join(home, "generated_images", "thread");
+    await mkdir(folder, { recursive: true });
+    const saved = join(folder, "one.png");
+    await writeFile(saved, "from file");
+    const byFile = (file: string): Script => (threadId, emit) => {
+      emit("item/completed", { threadId, item: { type: "imageGeneration", status: "completed", failure: null, revisedPrompt: null, fileId: "file-1", savedPath: file } });
+      emit("turn/completed", { threadId, turn: { status: "completed" } });
+    };
+    const codex = fakeCodex([byFile(saved)]);
+    const made = await new CodexImageSource({ createClient: () => codex.client, codexHome: home, convert }).generate(request, new AbortController().signal);
+    assert.deepEqual(made.images.map(String), ["1024x1024:from file"]);
+    assert.equal(existsSync(saved), false);
+    const outside = join(home, "elsewhere.png");
+    await writeFile(outside, "not from Codex");
+    const stray = fakeCodex([byFile(outside)]);
+    await assert.rejects(new CodexImageSource({ createClient: () => stray.client, codexHome: home, convert }).generate(request, new AbortController().signal), /could not read/);
+    assert.equal(existsSync(outside), true, "a path outside the images folder is neither read nor removed");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
