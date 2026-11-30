@@ -146,12 +146,18 @@ export class AntigravityImageSource implements ImageSource {
     const status = await this.options.getStatus();
     if (status.kind !== "signed-in") throw new Error("Connect Antigravity in Roqer's Settings first: pictures come from the Google account signed in there.");
     // One process per picture, side by side: each is asked for one.
-    const drawn = await Promise.all(Array.from({ length: request.count }, () => this.drawOne(request, signal)));
-    const images: Buffer[] = [];
-    for (const picture of drawn) {
+    const settled = await Promise.allSettled(Array.from({ length: request.count }, () => this.drawOne(request, signal)));
+    const drawn = settled.flatMap((outcome) => outcome.status === "fulfilled" ? [outcome.value] : []);
+    const images = drawn.flatMap((picture) => {
       const converted = this.options.convert(picture.bytes, request.size);
-      if (converted === undefined) throw new Error("Antigravity sent a picture Roqer could not read.");
-      images.push(converted);
+      return converted === undefined ? [] : [converted];
+    });
+    // A picture already drawn is spent on the plan, so it is returned even
+    // when another failed; the call fails only when nothing came of it.
+    if (images.length === 0) {
+      const failed = settled.find((outcome) => outcome.status === "rejected");
+      if (failed !== undefined) throw failed.reason instanceof Error ? failed.reason : new Error(String(failed.reason));
+      throw new Error("Antigravity sent a picture Roqer could not read.");
     }
     return { images, model: `Antigravity image generation${drawn[0]?.model === undefined ? "" : ` (${drawn[0].model})`}` };
   }

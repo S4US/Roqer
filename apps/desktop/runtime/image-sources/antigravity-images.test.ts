@@ -161,3 +161,13 @@ test("signed out of Antigravity: nothing starts, and Test says so without drawin
   assert.equal(ready.ok, true);
   assert.match(ready.message, /opaque pictures/);
 });
+
+test("when one of two pictures fails, the one drawn is still returned", async () => {
+  const agy = fakeAgy([draws("kept"), async (_home, _prompt, child) => {
+    child.say({ event: "result", result: { status: "SUCCESS", response: "Not this one." } });
+  }]);
+  const made = await new AntigravityImageSource({ launcher: agy.launcher, getStatus: signedIn, convert, createHome: agy.createHome })
+    .generate({ ...request, count: 2 }, new AbortController().signal);
+  assert.deepEqual(made.images.map(String), ["1024x1024:kept"]);
+  assert.ok(agy.homes.every((home) => !existsSync(home.home)));
+});

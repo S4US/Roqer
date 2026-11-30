@@ -14,7 +14,9 @@ import path from "node:path";
  * own Antigravity history. The Google sign-in is not kept in the home, so the
  * user's subscription still applies.
  *
- * Two layers keep the agent on Roqer's tools:
+ * Two layers keep the agent on Roqer's tools. The one exception is the home
+ * the image source makes (`imageGeneration`), whose gate also lets through
+ * Antigravity's image subagent and its drawing tool, and nothing else:
  *
  * 1. Permission rules. Roqer's MCP server is allowed; shell commands, file
  *    writes, URL reads and browser actions are denied outright; everything

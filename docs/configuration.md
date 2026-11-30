@@ -189,7 +189,9 @@ what the agent may do: `useG1Credits` and `enableTelemetry`. Roqer reads your
 settings file but never writes to it. That home's rules allow only Roqer's
 tools and reads of the files described below. Shell commands, file writes, URL
 reads and browser actions are denied, and anything else needs a review that a
-headless process cannot give. A hook Roqer installs in the same home also refuses each of
+headless process cannot give. (The one exception is an image call from the Google plan,
+which runs in a home of its own that also lets Antigravity's image subagent draw; see
+[The Google plan](images.md#the-google-plan).) A hook Roqer installs in the same home also refuses each of
 Antigravity's built-in tools before it runs, with a reason the model can read,
 so the model carries on with Roqer's tools. If a tool Roqer does not allow
 still runs, Roqer stops the run. Roqer never passes
