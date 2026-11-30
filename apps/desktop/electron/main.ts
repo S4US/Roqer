@@ -38,7 +38,8 @@ import { BlenderSettings } from "../runtime/blender-settings";
 import { BlenderWorker, scriptEnvironment } from "../runtime/blender-worker";
 import { ImageSettings } from "../runtime/image-settings";
 import { ImageWorker } from "../runtime/image-worker";
-import { createImageSource, testImageSource } from "../runtime/image-sources";
+import { createImageSource, testImageSource, type AntigravityImageAccess, type CodexImageAccess } from "../runtime/image-sources";
+import { pictureToPng } from "./picture-png";
 import {
   IMAGE_OPERATION, imageSourceNeedsKey, MAX_IMAGES_PER_RUN, parseImageSettingsSave, type ImageSettingsResult, type ImageTestResult,
 } from "../shared/image-generation";
@@ -873,6 +874,33 @@ function imageJobsRoot(): string {
 }
 
 /**
+ * The ChatGPT image source's way into Codex: a process of its own for each
+ * call, on Roqer's Codex home and sign-in, with only image generation turned
+ * back on (see `codex-images.ts`).
+ */
+function codexImageAccess(): CodexImageAccess {
+  const codexHome = path.join(app.getPath("userData"), "codex");
+  return {
+    createClient: () => new CodexAppServerClient({ cwd: app.getPath("userData"), codexHome, imageGeneration: true }),
+    codexHome,
+    convert: pictureToPng,
+  };
+}
+
+/**
+ * The Google plan image source's way into Antigravity: the same CLI and
+ * sign-in as Antigravity runs, each call in a private home of its own whose
+ * gate lets through only the image subagent (see `antigravity-images.ts`).
+ */
+function antigravityImageAccess(): AntigravityImageAccess {
+  return {
+    launcher: antigravityProvider(),
+    getStatus: () => antigravityProvider().getStatus(),
+    convert: pictureToPng,
+  };
+}
+
+/**
  * One approved image call. The engine has already classified and approved it;
  * this reads the settings again, so turning the tool off mid-run stops new
  * calls, then runs it in its own job folder. A reference may name only this
@@ -894,7 +922,7 @@ async function runImageJob(args: Record<string, unknown>, options: McpCallOption
   }
   budget.made += count;
   const worker = new ImageWorker({
-    source: createImageSource(ready),
+    source: createImageSource({ ...ready, codex: codexImageAccess(), antigravity: antigravityImageAccess() }),
     jobsRoot: imageJobsRoot(),
     scope: createHash("sha256").update(chatId).digest("hex").slice(0, 32),
     defaultQuality: ready.quality,
@@ -943,7 +971,7 @@ async function testImageSettings(event: IpcMainInvokeEvent): Promise<ImageTestRe
   try {
     const resolved = await imageSettings().resolved();
     if (imageSourceNeedsKey(resolved.source) && resolved.apiKey === null) return { ok: false, message: "Save an API key first." };
-    return await testImageSource(resolved, AbortSignal.timeout(20_000));
+    return await testImageSource({ ...resolved, codex: codexImageAccess(), antigravity: antigravityImageAccess() }, AbortSignal.timeout(20_000));
   } catch (error) {
     return storeFailure(error, "The image settings could not be tested.");
   }
