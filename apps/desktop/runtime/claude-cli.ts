@@ -205,12 +205,18 @@ type PendingLogin = {
  *   the subscription login, so with ANTHROPIC_API_KEY set `auth status`
  *   reports `api_key` even after a successful `--claudeai` sign-in, the row
  *   never connects, and a run would bill the key instead of the plan.
+ *   CLAUDE_CODE_OAUTH_TOKEN (a `claude setup-token` token, often set for
+ *   other tools) stays out too: with it `auth status` reports `oauth_token`,
+ *   so the row showed the Console message, and Connect could not help since
+ *   the token still came first. Without it Claude Code uses the login it
+ *   stored, or asks for one.
  */
 export function claudeChildEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const child: NodeJS.ProcessEnv = { ...environment, CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "0" };
   delete child.ROBLOX_STUDIO_AUTH_TOKEN;
   delete child.ANTHROPIC_API_KEY;
   delete child.ANTHROPIC_AUTH_TOKEN;
+  delete child.CLAUDE_CODE_OAUTH_TOKEN;
   return child;
 }
 
