@@ -223,7 +223,7 @@ export function SettingsPage({ leaving = false, preferences, studioStatus, updat
         </>}
 
         {section === "images" && <>
-          <PageHead title="Images" lede="Let the agent generate particle textures, icons, decals and tiles with an image model you pay for, then check and upload them." />
+          <PageHead title="Images" lede="Let the agent generate particle textures, icons, decals and tiles with your ChatGPT plan or an image model you pay for, then check and upload them." />
           <ImageSettings />
         </>}
 

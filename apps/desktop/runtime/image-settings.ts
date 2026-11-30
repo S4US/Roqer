@@ -4,7 +4,8 @@ import path from "node:path";
 
 import {
   DEFAULT_IMAGE_BASE_URL, DEFAULT_IMAGE_MODEL, isImageQuality, isImageSourceKind, MAX_IMAGE_KEY_CHARACTERS, MAX_IMAGE_MODEL_CHARS,
-  type ImageQuality, type ImageSettingsSave, type ImageSettingsView, type ImageSourceKind, defaultImageBaseUrl, imageSourceLabel, imageSourceNeedsKey,
+  type ImageQuality, type ImageSettingsSave, type ImageSettingsView, type ImageSourceKind, defaultImageBaseUrl, defaultImageModel, imageSourceIsSubscription,
+  imageSourceLabel, imageSourceNeedsKey,
 } from "../shared/image-generation";
 import type { SecretProtector } from "./secret-protector";
 
@@ -93,11 +94,13 @@ function view(file: StoredFile, damagedNotice?: string): ImageSettingsView {
   const needsKey = imageSourceNeedsKey(file.source) && !hasKey;
   const state = needsKey ? "missing" : file.enabled ? "ready" : "off";
   const where = file.source === "openai-compatible" ? `the server at ${file.baseUrl}` : imageSourceLabel(file.source);
+  // The ChatGPT plan has no model to name: its image tool draws every picture.
+  const what = imageSourceIsSubscription(file.source) ? `${where} for images through Codex's image tool` : `${where} for images with ${file.model}`;
   const message = state === "missing"
     ? `${imageSourceLabel(file.source)} needs an API key${file.source === "openai" ? " with image access" : ""}; save one to turn the tool on.`
     : state === "ready"
-      ? `On: the agent can ask ${where} for images with ${file.model}, after an approval outside Full auto.`
-      : `Off. When on, the agent can ask ${where} for images with ${file.model}.`;
+      ? `On: the agent can ask ${what}, after an approval outside Full auto.${imageSourceIsSubscription(file.source) ? " Each picture counts against the plan's image allowance." : ""}`
+      : `Off. When on, the agent can ask ${what}.`;
   return {
     enabled: file.enabled && !needsKey, source: file.source, baseUrl: file.baseUrl, model: file.model, hasKey, quality: file.quality, state, message,
     ...(damagedNotice === undefined ? {} : { damagedNotice }),
@@ -222,7 +225,7 @@ export class ImageSettings {
         : current.baseUrl);
       const baseUrl = normalizeImageBaseUrl(rawBaseUrl);
       if (baseUrl === undefined) throw new ImageSettingsError("The server address must be an http or https address, such as https://api.openai.com/v1.");
-      const model = (save.model ?? current.model).trim();
+      const model = imageSourceIsSubscription(source) ? defaultImageModel(source) ?? current.model : (save.model ?? current.model).trim();
       if (model === "" || model.length > MAX_IMAGE_MODEL_CHARS) throw new ImageSettingsError("Name the image model, such as gpt-image-1.");
       const encryptedApiKey = save.apiKey === undefined
         ? current.encryptedApiKey
