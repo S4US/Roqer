@@ -99,6 +99,15 @@ export type Chat = {
    */
   model?: ChatModel;
   /**
+   * How this chat's runs treat your place, chosen in this chat: the approval
+   * mode, whether a playtest checks changes, and web search. Each absent
+   * setting follows the workspace preference; like the effort, a chat
+   * without one is given the preference's value before the preference
+   * changes (`setDefaultRunSettings`), so turning on Full auto or web search
+   * in one chat never turns it on in another.
+   */
+  runSettings?: Partial<ChatRunSettings>;
+  /**
    * True while the chat holds a reply nobody has seen: its run ended while
    * another chat was open, or while Roqer was not the window in use. Opening
    * the chat clears it.
@@ -125,6 +134,10 @@ export type Project = {
   instructions?: string;
   chats: Chat[];
 };
+
+/** The run settings each chat keeps for itself; see `Chat.runSettings`. */
+export const CHAT_RUN_SETTINGS = ["approvalMode", "autoPlaytest", "webSearch"] as const;
+export type ChatRunSettings = Pick<Preferences, typeof CHAT_RUN_SETTINGS[number]>;
 
 export type Preferences = {
   theme: Theme;
@@ -415,6 +428,12 @@ export function normalizeWorkspace(value: unknown, themeFallback: Theme = "dark"
         // A provider that can no longer run drops the choice, and the chat
         // follows the workspace preference again.
         ...(isChatModel(chat.model) ? { model: { provider: chat.model.provider, modelId: chat.model.modelId } } : {}),
+        // Additive too: a chat saved before run settings were kept per chat
+        // has none, and follows the workspace preferences as it did then.
+        ...(() => {
+          const runSettings = normalizeChatRunSettings(chat.runSettings);
+          return runSettings === undefined ? {} : { runSettings };
+        })(),
         ...(chat.unread === true ? { unread: true } : {}),
         messages,
         ...(compaction === undefined ? {} : { compaction }),
@@ -707,6 +726,91 @@ export function setChatStudioInstance(
         chats: project.chats.map((chat) => chat.id === chatId
           ? { ...chat, studioInstanceId: instanceId ?? undefined }
           : chat),
+      }
+      : project),
+  };
+}
+
+/** A saved chat's run settings, with each one that is not a valid value left out. */
+function normalizeChatRunSettings(value: unknown): Partial<ChatRunSettings> | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+  const settings: Partial<ChatRunSettings> = {
+    ...(isApprovalMode(raw.approvalMode) ? { approvalMode: raw.approvalMode } : {}),
+    ...(typeof raw.autoPlaytest === "boolean" ? { autoPlaytest: raw.autoPlaytest } : {}),
+    ...(typeof raw.webSearch === "boolean" ? { webSearch: raw.webSearch } : {}),
+  };
+  return Object.keys(settings).length > 0 ? settings : undefined;
+}
+
+/** The run settings a chat's next run uses: its own choices, else the workspace defaults. */
+export function chatRunSettings(
+  state: WorkspaceState,
+  projectId: string,
+  chatId: string | null,
+): ChatRunSettings {
+  const defaults: ChatRunSettings = {
+    approvalMode: state.preferences.approvalMode,
+    autoPlaytest: state.preferences.autoPlaytest,
+    webSearch: state.preferences.webSearch,
+  };
+  if (chatId === null) return defaults;
+  const chat = state.projects.find((project) => project.id === projectId)?.chats
+    .find((candidate) => candidate.id === chatId);
+  return { ...defaults, ...chat?.runSettings };
+}
+
+/**
+ * Change the run settings new chats start with.
+ *
+ * Every chat without its own value for a setting follows this default, so
+ * before a setting changes each such chat is given the value it has been
+ * using. Changing a default therefore never changes what any existing chat
+ * runs with.
+ */
+export function setDefaultRunSettings(state: WorkspaceState, changes: Partial<ChatRunSettings>): WorkspaceState {
+  const previous: Partial<ChatRunSettings> = {};
+  for (const key of CHAT_RUN_SETTINGS) {
+    if (changes[key] !== undefined && changes[key] !== state.preferences[key]) {
+      Object.assign(previous, { [key]: state.preferences[key] });
+    }
+  }
+  const moved = Object.keys(previous) as Array<keyof ChatRunSettings>;
+  if (moved.length === 0) return state;
+  const keep = (chat: Chat): Chat => {
+    const missing = moved.filter((key) => chat.runSettings?.[key] === undefined);
+    if (missing.length === 0) return chat;
+    return { ...chat, runSettings: { ...chat.runSettings, ...Object.fromEntries(missing.map((key) => [key, previous[key]])) } };
+  };
+  return {
+    ...state,
+    preferences: { ...state.preferences, ...Object.fromEntries(moved.map((key) => [key, changes[key]])) },
+    projects: state.projects.map((project) => ({ ...project, chats: project.chats.map(keep) })),
+  };
+}
+
+/**
+ * Record run settings chosen in a chat.
+ *
+ * They are kept on the chat, so only that chat's runs change, and become the
+ * defaults the next new chat starts with, the way the effort does. With no
+ * chat open only the defaults change.
+ */
+export function setChatRunSettings(
+  state: WorkspaceState,
+  projectId: string,
+  chatId: string | null,
+  changes: Partial<ChatRunSettings>,
+): WorkspaceState {
+  const next = setDefaultRunSettings(state, changes);
+  if (chatId === null) return next;
+  const own = Object.fromEntries(CHAT_RUN_SETTINGS.filter((key) => changes[key] !== undefined).map((key) => [key, changes[key]]));
+  return {
+    ...next,
+    projects: next.projects.map((project) => project.id === projectId
+      ? {
+        ...project,
+        chats: project.chats.map((chat) => chat.id === chatId ? { ...chat, runSettings: { ...chat.runSettings, ...own } } : chat),
       }
       : project),
   };
