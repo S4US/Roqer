@@ -718,7 +718,7 @@ test("a chat's run settings are its own: Full auto or web search in one chat nev
 
   // The last choices are what a new chat starts with, and starting one moves nobody.
   state = createChat(state);
-  assert.deepEqual(chatRunSettings(state, state.selectedProjectId, state.selectedChatId), { approvalMode: "Full auto", webSearch: true, autoPlaytest: !before.autoPlaytest });
+  assert.deepEqual(chatRunSettings(state, state.selectedProjectId, state.selectedChatId), { approvalMode: "Full auto", webSearch: true, autoPlaytest: !before.autoPlaytest, planFirst: false });
   assert.deepEqual(chatRunSettings(state, secondProject, second), { ...before, autoPlaytest: !before.autoPlaytest });
 });
 
@@ -751,4 +751,32 @@ test("a chat's run settings survive being written to disk and read back, and jun
   const junk = normalizeWorkspace(saved);
   assert.equal(junk.projects[0].chats[0].runSettings, undefined, "nothing valid, nothing kept");
   assert.deepEqual(chatRunSettings(junk, projectId, chatId), chatRunSettings(junk, projectId, null));
+});
+
+test("Plan first is off by default and kept per chat like the other run settings", () => {
+  let state = createChat(createInitialWorkspace());
+  const projectId = state.selectedProjectId;
+  const first = state.selectedChatId!;
+  assert.equal(chatRunSettings(state, projectId, first).planFirst, false);
+  state = createChat(state);
+  const second = state.selectedChatId!;
+  state = setChatRunSettings(state, projectId, first, { planFirst: true });
+  assert.equal(chatRunSettings(state, projectId, first).planFirst, true);
+  assert.equal(chatRunSettings(state, projectId, second).planFirst, false, "the other chat still acts at once");
+  const restored = normalizeWorkspace(JSON.parse(JSON.stringify(state)));
+  assert.equal(chatRunSettings(restored, projectId, first).planFirst, true);
+  assert.equal(restored.preferences.planFirst, true, "a new chat starts with the last choice");
+});
+
+test("a reply marked as a plan survives a reload; the mark on a prompt is junk and costs the message", () => {
+  let state = createChat(createInitialWorkspace());
+  const projectId = state.selectedProjectId;
+  const chatId = state.selectedChatId!;
+  state = appendMessage(state, projectId, chatId, { id: "m1", role: "user", text: "Add a shop", createdAt: "2026-12-01T00:00:00.000Z" });
+  state = appendMessage(state, projectId, chatId, { id: "m2", role: "assistant", text: "1. Add a ShopGui", createdAt: "2026-12-01T00:00:01.000Z", plan: true });
+  const saved = JSON.parse(JSON.stringify(state));
+  const messages = () => normalizeWorkspace(saved).projects[0].chats[0].messages;
+  assert.equal(messages().find((message) => message.id === "m2")?.plan, true);
+  saved.projects[0].chats[0].messages[0].plan = true;
+  assert.equal(messages().some((message) => message.id === "m1"), false);
 });

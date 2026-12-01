@@ -46,6 +46,12 @@ export type RunRequest = {
    */
   webSearch?: boolean;
   /**
+   * A plan-first run: it inspects the place and replies with a plan. The main
+   * process runs it read only whatever approval mode was asked for (see
+   * `shared/plan-mode.ts`). Absent in records written before plans existed.
+   */
+  plan?: boolean;
+  /**
    * The instructions the user wrote for the chat's project, already
    * normalized (see `shared/project-instructions.ts`). Absent when the project
    * has none.

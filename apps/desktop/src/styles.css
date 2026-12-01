@@ -1579,6 +1579,11 @@ a.small-button:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .message-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .message-action[data-state="copied"] { color: var(--ink); }
 .message-action-label:empty { display: none; }
+/* Under a plan-first reply: carry the plan out, or answer it to change it. */
+.plan-actions { display: flex; align-items: center; gap: 10px; margin: 10px 0 2px; color: var(--muted); font-size: var(--type-meta); }
+.plan-run-button { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; color: var(--action-ink); background: var(--action); border: 0; border-radius: 8px; font-size: var(--type-label); font-weight: var(--weight-medium); transition: filter .15s ease; }
+.plan-run-button:hover { filter: brightness(1.08); }
+.plan-run-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* A passage of a reply quoted in a sent message. */
 .quoted-text > p { margin: 0; }
 .user-quote { margin: 0; padding: 1px 0 1px 10px; color: var(--ink-secondary); border-left: 2px solid var(--border-strong); white-space: pre-wrap; }

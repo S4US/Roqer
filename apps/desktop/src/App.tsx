@@ -23,6 +23,7 @@ import {
   rewindableMessage, rewindChat,
   type AssetAttachment, type ChatMessage, type WorkspaceState,
 } from "./model";
+import { RUN_PLAN_PROMPT } from "../shared/plan-mode";
 import {
   cancelRun, cancelRunStart, compactChatSessions, forgetChatSessions, getStudioStatus,
   hasDesktopRuntime, loadWorkspace, pickAsset, getStorageStatus, recoverWorkspace, exportWorkspace, releaseAttachments,
@@ -182,6 +183,8 @@ type ChatRun = {
   demo: DemoRunHandle | null;
   /** The chat, provider and model the run's context readings describe. */
   contextTarget: { chatId: string; provider: ProviderId; model: string | null };
+  /** A plan-first run: its finished reply is a plan, offered to be carried out. */
+  plan?: boolean;
 };
 
 /** Whether a run is stopped on the person: a question or an approval waits for them. */
@@ -748,6 +751,7 @@ function App() {
           text: view.text.trim() || view.summary,
           createdAt: new Date().toISOString(),
           run: toRunRecord(view) ?? undefined,
+          ...(run.plan === true && view.outcome === "completed" ? { plan: true as const } : {}),
         });
         const seen = watching && current.selectedChatId === run.chatId;
         return seen ? recorded : setChatUnread(recorded, run.projectId, run.chatId, true);
@@ -982,14 +986,20 @@ function App() {
     }
   };
 
-  const sendPrompt = async () => {
-    if (steering) { await sendSteer(); return; }
-    const prompt = withQuotes(quotes, composedMessage(pastedBlocks, composer));
+  /**
+   * Send what the composer holds, or (`runPlan`) the message that carries out
+   * the plan the chat's last reply proposed: that one leaves the composer, its
+   * files and any draft in it alone, and is never itself planned.
+   */
+  const sendPrompt = async (runPlan?: { prompt: string }) => {
+    if (steering && runPlan === undefined) { await sendSteer(); return; }
+    const prompt = runPlan?.prompt ?? withQuotes(quotes, composedMessage(pastedBlocks, composer));
+    const sentFiles = runPlan === undefined ? attachments : [];
     if (!prompt || isRunning || !hydrated || !storageAvailable || storageRecovery.required) return;
     // Starting a run would reopen the conversation being compacted; it waits instead.
     if (compacting && workspace.selectedChatId !== null) { setSendAfterCompact(workspace.selectedChatId); return; }
     if (prompt.length > 64_000) { setAttachmentError("Shorten the message to 64,000 characters before sending."); return; }
-    const unread = attachments.find((attachment) => attachment.clip !== undefined && (attachment.clip.id === undefined || readingClips.has(attachment.id)));
+    const unread = sentFiles.find((attachment) => attachment.clip !== undefined && (attachment.clip.id === undefined || readingClips.has(attachment.id)));
     if (unread !== undefined) {
       setAttachmentError(readingClips.has(unread.id)
         ? `Roqer is still reading “${unread.name}”. Send once it has finished.`
@@ -1024,23 +1034,31 @@ function App() {
     const messageId = createId("message");
     next = appendMessage(next, projectId, chatId, {
       id: messageId, role: "user", text: prompt, createdAt: new Date().toISOString(),
-      attachments: attachments.length > 0 ? attachments : undefined,
+      attachments: sentFiles.length > 0 ? sentFiles : undefined,
     });
     setWorkspace(next);
     setExpandedProjects((current) => new Set(current).add(projectId));
-    clearComposer();
-    setAttachments([]);
-    // Whatever the box was warning about has been answered by sending.
-    setAttachmentError(null);
+    if (runPlan === undefined) {
+      clearComposer();
+      setAttachments([]);
+      // Whatever the box was warning about has been answered by sending.
+      setAttachmentError(null);
+    }
+    const runSettings = chatRunSettings(next, projectId, chatId);
+    const planning = runPlan === undefined && runSettings.planFirst;
 
     const request: RunStartRequest = {
       projectId, chatId, prompt, conversation,
       startId: createId("start"),
-      attachmentIds: attachments.map((attachment) => attachment.id),
-      includeSelection: selectionChip !== null,
+      attachmentIds: sentFiles.map((attachment) => attachment.id),
+      includeSelection: runPlan === undefined && selectionChip !== null,
       // This chat's own settings, so Full auto or web search chosen in
-      // another chat never reaches it.
-      ...chatRunSettings(next, projectId, chatId),
+      // another chat never reaches it. A plan runs read only, which the main
+      // process holds to whatever is sent.
+      approvalMode: planning ? "Read only" : runSettings.approvalMode,
+      autoPlaytest: planning ? false : runSettings.autoPlaytest,
+      webSearch: runSettings.webSearch,
+      ...(planning ? { plan: true } : {}),
       ...(() => {
         const instructions = projectInstructions(next, projectId);
         return instructions === undefined ? {} : { projectInstructions: instructions };
@@ -1073,12 +1091,12 @@ function App() {
       next.delete(chatId);
       setRuns(next);
     };
-    commit({ projectId, chatId, runId: null, startId, attempt, view: null, demo: null, contextTarget });
+    commit({ projectId, chatId, runId: null, startId, attempt, view: null, demo: null, contextTarget, plan: planning });
     setCompactNotice(null);
 
     if (!hasDesktopRuntime()) {
       const runId = createId("demo-run");
-      commit({ projectId, chatId, runId, startId: null, attempt, view: createRunView(runId, prompt, request.approvalMode), demo: null, contextTarget });
+      commit({ projectId, chatId, runId, startId: null, attempt, view: createRunView(runId, prompt, request.approvalMode), demo: null, contextTarget, plan: planning });
       const demo = startDemoRun(runId, request, (event) => applyRunEvents([event]));
       const live = liveRun();
       if (live?.runId === runId) commit({ ...live, demo });
@@ -1106,7 +1124,7 @@ function App() {
       }
       setWorkspace((state) => withdrawMessage(state, projectId, chatId, messageId));
       setComposer(prompt);
-      setAttachmentError(`The run didn't start: ${reason}${attachments.length > 0 ? " Attach your files again before sending." : ""}`);
+      setAttachmentError(`The run didn't start: ${reason}${sentFiles.length > 0 ? " Attach your files again before sending." : ""}`);
       composerRef.current?.focus();
     };
 
@@ -2121,6 +2139,8 @@ function App() {
               foundOpened={foundMessage?.opened}
               rewindId={rewindId}
               onRewind={askRewind}
+              // Only when the chat could take a message now, as a retry does.
+              onRunPlan={rewindId === undefined ? undefined : () => void sendPrompt({ prompt: RUN_PLAN_PROMPT })}
               // The live run shows its own notes, with whether Claude has them yet.
               hideTrailingNotes={runView !== null && runView.outcome === null}
             />
@@ -2309,6 +2329,8 @@ function App() {
                 approvalMode={approvalMode}
                 autoPlaytest={autoPlaytest}
                 disabled={isRunning}
+                planFirst={runSettings.planFirst}
+                onPlanFirst={(on) => updateRunSettings({ planFirst: on })}
                 onApprovalMode={(mode) => updateRunSettings({ approvalMode: mode })}
                 onAutoPlaytest={(on) => updateRunSettings({ autoPlaytest: on })}
                 webSearch={runSettings.webSearch}
@@ -2475,8 +2497,10 @@ type OpenInStudio = (target: string, instanceId?: string) => Promise<{ ok: boole
 /** Take the chat back to before a prompt: to write it again, or (`resend`) to send it again as it is. */
 type Rewind = (messageId: string, resend: boolean) => void;
 
-const ConversationMessageView = memo(function ConversationMessageView({ message, latestRun, latestReply = false, arrived = false, found = false, onOpenInStudio, rewind, rewindId, onRewind }: {
+const ConversationMessageView = memo(function ConversationMessageView({ message, latestRun, latestReply = false, arrived = false, found = false, onOpenInStudio, rewind, rewindId, onRewind, onRunPlan }: {
   message: ChatMessage;
+  /** Carries out the plan this reply proposed; given to the chat's newest reply when it is one. */
+  onRunPlan?: () => void;
   /** A search just opened the chat on this message. */
   found?: boolean;
   /** What this message offers: "edit" on the prompt the chat can be taken back to, "retry" on the reply to it. */
@@ -2510,6 +2534,10 @@ const ConversationMessageView = memo(function ConversationMessageView({ message,
       {message.run
         ? <RunRecordView record={message.run} text={message.text} latest={latestRun} onOpenInStudio={onOpenInStudio} />
         : <Markdown text={message.text} className="result-copy" />}
+      {message.plan === true && onRunPlan !== undefined && <div className="plan-actions">
+        <button type="button" className="plan-run-button" onClick={onRunPlan}><Play size={14} aria-hidden="true" /> Run this plan</button>
+        <span>or reply to change it</span>
+      </div>}
       <ReplyActions text={message.run ? recordReply(message.run, message.text) : message.text} latest={latestReply}
         onRetry={rewind === "retry" && rewindId !== undefined ? () => onRewind(rewindId, true) : undefined} />
     </div></section>
@@ -2544,8 +2572,10 @@ function ReplyActions({ text, latest, onRetry }: {
   </div>;
 }
 
-const ConversationMessages = memo(function ConversationMessages({ messages: allMessages, onOpenInStudio, hideTrailingNotes = false, foundId, foundOpened, rewindId, onRewind }: {
+const ConversationMessages = memo(function ConversationMessages({ messages: allMessages, onOpenInStudio, hideTrailingNotes = false, foundId, foundOpened, rewindId, onRewind, onRunPlan }: {
   messages: ChatMessage[];
+  /** Carries out the plan the newest reply proposed, when nothing is running in the chat. */
+  onRunPlan?: () => void;
   onOpenInStudio: OpenInStudio;
   /** The message a search opened this chat on: brought into view and marked for a moment. */
   foundId?: string;
@@ -2621,7 +2651,8 @@ const ConversationMessages = memo(function ConversationMessages({ messages: allM
     </div>}
     {messages.slice(visibleFrom).map((message) => (
       <ConversationMessageView key={message.id} message={message} latestRun={message.id === latestRunId} latestReply={message.id === latestReplyId} arrived={!loadedIds.has(message.id)} found={message.id === marked} onOpenInStudio={onOpenInStudio}
-        rewind={message.id === rewindId ? "edit" : message.id === retryId ? "retry" : undefined} rewindId={rewindId} onRewind={onRewind} />
+        rewind={message.id === rewindId ? "edit" : message.id === retryId ? "retry" : undefined} rewindId={rewindId} onRewind={onRewind}
+        onRunPlan={message.id === latestReplyId ? onRunPlan : undefined} />
     ))}
   </>;
 });

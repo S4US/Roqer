@@ -60,6 +60,8 @@ export type ChatMessage = {
    * have shown; absent when nothing was selected or the chip was dismissed.
    */
   studioSelection?: StudioSelection;
+  /** A reply from a plan-first run that finished: the plan, which can be carried out with one click. */
+  plan?: true;
 };
 
 export type Chat = {
@@ -136,7 +138,7 @@ export type Project = {
 };
 
 /** The run settings each chat keeps for itself; see `Chat.runSettings`. */
-export const CHAT_RUN_SETTINGS = ["approvalMode", "autoPlaytest", "webSearch"] as const;
+export const CHAT_RUN_SETTINGS = ["approvalMode", "autoPlaytest", "webSearch", "planFirst"] as const;
 export type ChatRunSettings = Pick<Preferences, typeof CHAT_RUN_SETTINGS[number]>;
 
 export type Preferences = {
@@ -149,6 +151,12 @@ export type Preferences = {
    * model's words out of the machine.
    */
   webSearch: boolean;
+  /**
+   * Whether a message gets a plan before anything changes: the run inspects
+   * the place read only and replies with a plan, which the user then carries
+   * out with one click (see `shared/plan-mode.ts`). Off by default.
+   */
+  planFirst: boolean;
   mcpEndpoint: string;
   /**
    * The Studio place runs go to, or `null` to use whichever connected first.
@@ -289,6 +297,7 @@ export function createInitialWorkspace(theme: Theme = "dark"): WorkspaceState {
       approvalMode: DEFAULT_APPROVAL_MODE,
       autoPlaytest: true,
       webSearch: false,
+      planFirst: false,
       mcpEndpoint: DEFAULT_MCP_ENDPOINT,
       studioInstanceId: null,
       discordPresence: true,
@@ -330,7 +339,8 @@ function isMessage(value: unknown): value is ChatMessage {
     (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isAttachment))) &&
     (value.run === undefined || isRunRecord(value.run)) &&
     (value.note === undefined || (value.note === true && value.role === "user")) &&
-    (value.studioSelection === undefined || (value.role === "user" && isStudioSelection(value.studioSelection)));
+    (value.studioSelection === undefined || (value.role === "user" && isStudioSelection(value.studioSelection))) &&
+    (value.plan === undefined || (value.plan === true && value.role === "assistant"));
 }
 
 /**
@@ -463,6 +473,7 @@ export function normalizeWorkspace(value: unknown, themeFallback: Theme = "dark"
     // Off unless the user turned it on: a workspace saved before the switch
     // existed never agreed to send anything to a search engine.
     webSearch: rawPreferences.webSearch === true,
+    planFirst: rawPreferences.planFirst === true,
     mcpEndpoint: typeof rawPreferences.mcpEndpoint === "string" && rawPreferences.mcpEndpoint !== ""
       ? rawPreferences.mcpEndpoint
       : DEFAULT_MCP_ENDPOINT,
@@ -739,6 +750,7 @@ function normalizeChatRunSettings(value: unknown): Partial<ChatRunSettings> | un
     ...(isApprovalMode(raw.approvalMode) ? { approvalMode: raw.approvalMode } : {}),
     ...(typeof raw.autoPlaytest === "boolean" ? { autoPlaytest: raw.autoPlaytest } : {}),
     ...(typeof raw.webSearch === "boolean" ? { webSearch: raw.webSearch } : {}),
+    ...(typeof raw.planFirst === "boolean" ? { planFirst: raw.planFirst } : {}),
   };
   return Object.keys(settings).length > 0 ? settings : undefined;
 }
@@ -753,6 +765,7 @@ export function chatRunSettings(
     approvalMode: state.preferences.approvalMode,
     autoPlaytest: state.preferences.autoPlaytest,
     webSearch: state.preferences.webSearch,
+    planFirst: state.preferences.planFirst,
   };
   if (chatId === null) return defaults;
   const chat = state.projects.find((project) => project.id === projectId)?.chats

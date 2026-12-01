@@ -52,6 +52,16 @@ and Web search. Turning on Full auto or web search in one chat leaves every
 other chat as it was, and a new chat starts with the last settings chosen.
 A run uses the settings its chat had when it started.
 
+**Plan first**, at the top of the same menu, gives each message a plan before
+anything changes. The run inspects the place and replies with the steps: what
+each will change, what will be checked afterwards, and any risk or question.
+Roqer runs it read only whatever mode the chat is in, so the place cannot
+change, and with no playtest. Under the plan, **Run this plan** sends a
+message that carries it out, in the chat's own mode (the menu shows "Plan
+first, then Ask first", for example); or reply to change the plan, and the
+next reply is a new plan. It works with every provider, since the read-only
+rule is Roqer's.
+
 While Claude thinks before its first word, the waiting card shows how long it
 has been thinking and, with Claude Code 2.1.325 or later, a summary of its
 reasoning as it goes: the latest line on the card, and under "Show reasoning"

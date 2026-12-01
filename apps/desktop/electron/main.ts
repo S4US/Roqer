@@ -70,6 +70,7 @@ import {
   isStudioSelectionRequest, selectionContextText, type StudioSelection, type StudioSelectionResult,
 } from "../shared/studio-selection";
 import { isProjectInstructions } from "../shared/project-instructions";
+import { PLAN_RUN_INSTRUCTION, planRunMode } from "../shared/plan-mode";
 import type { RojoPickOutcome, RojoResult } from "../shared/rojo";
 import type { ModelPreviewResult } from "../shared/model-preview";
 import type { EvidencePictureResult } from "../shared/evidence-picture";
@@ -2364,7 +2365,7 @@ function parseStartRequest(value: unknown): RunStartRequest | null {
   if (!isRecord(value)) return null;
   const {
     projectId, chatId, prompt, conversation, approvalMode, autoPlaytest, endpoint, instanceId, provider, model, effort, startId, attachmentIds,
-    includeSelection, webSearch, projectInstructions: rawProjectInstructions,
+    includeSelection, webSearch, plan, projectInstructions: rawProjectInstructions,
   } = value;
   if (typeof projectId !== "string" || projectId === "" || projectId.length > 1_000) return null;
   if (typeof chatId !== "string" || chatId === "" || chatId.length > 1_000) return null;
@@ -2373,6 +2374,7 @@ function parseStartRequest(value: unknown): RunStartRequest | null {
   if (attachmentIds !== undefined && (!Array.isArray(attachmentIds) || attachmentIds.length > 8 || !attachmentIds.every((id) => typeof id === "string" && id.length <= 100))) return null;
   if (includeSelection !== undefined && typeof includeSelection !== "boolean") return null;
   if (webSearch !== undefined && typeof webSearch !== "boolean") return null;
+  if (plan !== undefined && typeof plan !== "boolean") return null;
   // The window sends the project's instructions as it saved them. A value the
   // project could not have saved refuses the run rather than sending something
   // other than what the user sees in the project's settings.
@@ -2391,8 +2393,11 @@ function parseStartRequest(value: unknown): RunStartRequest | null {
     chatId,
     prompt,
     conversation,
-    approvalMode: approvalMode as ApprovalMode,
-    autoPlaytest,
+    // A plan changes nothing, and that is Roqer's to hold, not the window's or
+    // the model's: whatever mode was asked for, a plan runs read only, with
+    // no playtest to check changes it cannot make.
+    ...planRunMode(plan as boolean | undefined, approvalMode as ApprovalMode, autoPlaytest),
+    ...(plan === true ? { plan: true } : {}),
     endpoint,
     instanceId,
     provider,
@@ -2607,6 +2612,7 @@ async function startRun(event: IpcMainInvokeEvent, payload: unknown): Promise<Ru
     const promptContext = [
       ...(attachmentContext.text ? [attachmentContext.text] : []),
       ...(selectionText === undefined ? [] : [selectionText]),
+      ...(request.plan === true ? [PLAN_RUN_INSTRUCTION] : []),
     ];
     if (promptContext.length > 0) {
       resolvedRequest = { ...resolvedRequest, prompt: `${request.prompt}\n\n${promptContext.join("\n\n")}` };

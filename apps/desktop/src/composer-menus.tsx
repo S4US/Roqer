@@ -283,24 +283,30 @@ const APPROVAL_CHOICES: ReadonlyArray<{ value: ApprovalMode; label: string; deta
 ];
 
 /** How a run behaves: what it may change without asking, and whether it playtests its own work. */
-export function RunMenu({ approvalMode, autoPlaytest, webSearch, disabled, onApprovalMode, onAutoPlaytest, onWebSearch }: {
+export function RunMenu({ approvalMode, autoPlaytest, webSearch, planFirst, disabled, onApprovalMode, onAutoPlaytest, onWebSearch, onPlanFirst }: {
   approvalMode: ApprovalMode;
   autoPlaytest: boolean;
   webSearch: boolean;
+  planFirst: boolean;
   disabled: boolean;
   onApprovalMode: (mode: ApprovalMode) => void;
   onAutoPlaytest: (on: boolean) => void;
   onWebSearch: (on: boolean) => void;
+  onPlanFirst: (on: boolean) => void;
 }) {
   const tone = approvalMode === "Full auto" ? " full-auto" : approvalMode === "Auto approve" ? " auto" : "";
   return <ComposerMenu
     className={`run-menu${tone}`}
     label="How the run behaves"
     disabled={disabled}
-    trigger={<span className="composer-menu-label"><ShieldCheck size={15} aria-hidden="true" />{approvalMode}<em>{autoPlaytest ? "Playtest on" : "Playtest off"}{webSearch ? " · Web on" : ""}</em></span>}
+    trigger={<span className="composer-menu-label"><ShieldCheck size={15} aria-hidden="true" />{planFirst ? "Plan first" : approvalMode}<em>{planFirst ? `then ${approvalMode}` : autoPlaytest ? "Playtest on" : "Playtest off"}{webSearch ? " · Web on" : ""}</em></span>}
   >
     {(close) => <>
-      <span className="model-menu-group-label">Before changing your place</span>
+      <div className="run-menu-playtest">
+        <span className="run-choice-text"><strong>Plan first</strong><span>Each message gets a plan before anything changes: the model inspects your place read only and replies with the steps. Run the plan with one click, or reply to change it.</span></span>
+        <SettingsSwitch label="Plan first" checked={planFirst} onChange={onPlanFirst} />
+      </div>
+      <span className="model-menu-group-label">{planFirst ? "When the plan runs" : "Before changing your place"}</span>
       {APPROVAL_CHOICES.map((choice) => <button
         key={choice.value}
         type="button"
