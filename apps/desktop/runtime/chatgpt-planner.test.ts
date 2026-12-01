@@ -1305,3 +1305,42 @@ test("below ultra a sub-agent item still ends the run", async () => {
   });
   await rejected;
 });
+
+test("a sub-agent the thread already had, sent more work, is watched like a new one", async () => {
+  const appServer = new ManualAppServer();
+  const statuses: string[] = [];
+  const run = lifecycleRun(appServer, undefined, { effort: "ultra", status: (label) => statuses.push(label) });
+  const rejected = assert.rejects(run, /built-in shell/);
+  await appServer.turnStarted.promise;
+  appServer.turnResponse.resolve({ turn: { id: "turn-1" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  const notify = (notification: AppServerNotification) => appServer.notificationListener?.(notification);
+  // A kept thread's next message reuses a sub-agent from the message before.
+  notify({
+    method: "item/started",
+    params: { threadId: "thread-1", turnId: "turn-1", item: { type: "subAgentActivity", kind: "interacted", id: "talk-1", agentThreadId: "sub-1", agentPath: "/root/check_layout" } },
+  });
+  notify({ method: "turn/started", params: { threadId: "sub-1", turn: { id: "sub-turn-2" } } });
+  // Its own items can name the main agent it reports to; that is not a sub-agent.
+  notify({
+    method: "item/started",
+    params: { threadId: "sub-1", turnId: "sub-turn-2", item: { type: "subAgentActivity", kind: "interacted", id: "talk-2", agentThreadId: "thread-1", agentPath: "/root" } },
+  });
+  notify({ method: "item/started", params: { threadId: "sub-1", turnId: "sub-turn-2", item: { type: "commandExecution", id: "cmd-1" } } });
+  await rejected;
+  assert.equal(statuses.includes("Started a sub-agent"), false, "it was not started by this run");
+  assert.deepEqual(interrupts(appServer).sort(), ["sub-1", "thread-1"]);
+});
+
+test("the stop on late sub-agent turns ends when the chat's next message starts, so it cannot stop that run's sub-agents", async () => {
+  const { appServer, run, notify } = await ultraRunWithSubAgent();
+  notify({ method: "turn/completed", params: { threadId: "sub-1", turn: { id: "sub-turn-1", status: "completed" } } });
+  notify({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+  await run;
+  const linger = appServer.notificationListener;
+  assert.ok(linger, "late sub-agent turns are still watched after the run");
+  linger({ method: "turn/started", params: { threadId: "thread-1", turn: { id: "turn-2" } } });
+  linger({ method: "turn/started", params: { threadId: "sub-1", turn: { id: "sub-turn-2" } } });
+  assert.deepEqual(interrupts(appServer), [], "the next run's sub-agent turn is its own");
+  assert.equal(appServer.notificationListener, null, "the watch has ended");
+});

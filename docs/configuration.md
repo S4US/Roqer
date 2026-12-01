@@ -85,12 +85,6 @@ Claude subscription through Claude Code, their Google account through the
 Antigravity CLI (`agy`), or a model endpoint they configure in Settings. One
 run can be active across the app at a time, against one Studio place.
 
-Claude Code is started without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
-even when they are set in your environment. Claude Code prefers those to the
-subscription sign-in, so with one set a run would bill that key instead of your
-plan. A Claude chat keeps its Claude Code conversation between runs; see
-[Long Claude chats](projects.md) for what is kept and where.
-
 Codex runs with its own tools turned off, sub-agents included. The one
 exception is the **Ultra** effort, which Codex describes as maximum reasoning
 with automatic task delegation. At Ultra a ChatGPT run may hand parts of its
@@ -101,6 +95,12 @@ lists each sub-agent it starts, and stopping the run, or its end, stops them
 too. Sub-agents use your plan as the main agent does, so an Ultra run can use
 much more of it. Moving a chat to or from Ultra starts a new Codex
 conversation, which is given the chat so far.
+
+Claude Code is started without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
+even when they are set in your environment. Claude Code prefers those to the
+subscription sign-in, so with one set a run would bill that key instead of your
+plan. A Claude chat keeps its Claude Code conversation between runs; see
+[Long Claude chats](projects.md) for what is kept and where.
 
 **Use your Studio selection** in Settings → Roblox is off by default. Turn it
 on, and while the window is in front and the chat's place is connected, the

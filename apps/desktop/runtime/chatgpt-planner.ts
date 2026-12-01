@@ -159,16 +159,19 @@ const CODEX_SUB_AGENT_ITEM_TYPES: ReadonlySet<string> = new Set(["collabAgentToo
 export const CODEX_DELEGATING_EFFORT: ReasoningEffort = "ultra";
 
 /**
- * A sub-agent a thread started, from its `subAgentActivity` item: the
- * sub-agent's own thread, and where it sits under the run's main agent.
+ * A sub-agent named by a `subAgentActivity` item: its own thread, where it
+ * sits under the run's main agent, and what happened to it. `started` is a
+ * new one; `interacted` is one the thread already had, sent more work, as a
+ * kept thread's next message can do. On a sub-agent's own thread the item
+ * can name the main agent it reports to, which the caller leaves out.
  */
-export function codexSubAgentStarted(notification: AppServerNotification): { threadId: string; path: string } | null {
+export function codexSubAgentActivity(notification: AppServerNotification): { threadId: string; path: string; kind: string } | null {
   if (notification.method !== "item/started") return null;
   const item = notification.params.item;
-  if (!isRecord(item) || item.type !== "subAgentActivity" || item.kind !== "started") return null;
+  if (!isRecord(item) || item.type !== "subAgentActivity") return null;
   if (typeof item.agentThreadId !== "string" || item.agentThreadId === "") return null;
   const path = typeof item.agentPath === "string" && item.agentPath !== "" ? item.agentPath : item.agentThreadId;
-  return { threadId: item.agentThreadId, path };
+  return { threadId: item.agentThreadId, path, kind: typeof item.kind === "string" ? item.kind : "" };
 }
 
 const CODEX_ITEM_DESCRIPTIONS: Readonly<Record<string, string>> = {
@@ -205,23 +208,36 @@ const SUB_AGENT_LINGER_MS = 60_000;
 /**
  * Stop what is still running under a run that has ended, and keep stopping
  * any sub-agent turn that starts for a while after: one already on its way
- * when the run ended, or one a stopping sub-agent started.
+ * when the run ended, or one a stopping sub-agent started. The chat's next
+ * message ends this at once: a kept thread's next run may send the same
+ * sub-agents more work, and watches them itself.
  */
-function stopLateSubAgents(appServer: ChatGptAppServer, subAgents: Map<string, string | null>): void {
+function stopLateSubAgents(appServer: ChatGptAppServer, mainThreadId: string, subAgents: Map<string, string | null>): void {
   const interrupt = (subThreadId: string, subTurnId: string) =>
     void appServer.request("turn/interrupt", { threadId: subThreadId, turnId: subTurnId }).catch(() => undefined);
   for (const [subThreadId, subTurnId] of subAgents) if (subTurnId !== null) interrupt(subThreadId, subTurnId);
   const known = new Set(subAgents.keys());
-  const stop = appServer.subscribe((notification) => {
+  let watching = true;
+  const unsubscribe = appServer.subscribe((notification) => {
+    if (!watching) return;
     const fromThread = notification.params.threadId;
+    if (notification.method === "turn/started" && fromThread === mainThreadId) {
+      stop();
+      return;
+    }
     if (typeof fromThread !== "string" || !known.has(fromThread)) return;
-    const started = codexSubAgentStarted(notification);
-    if (started !== null) known.add(started.threadId);
+    const activity = codexSubAgentActivity(notification);
+    if (activity !== null && activity.threadId !== mainThreadId) known.add(activity.threadId);
     const turn = notification.params.turn;
     if (notification.method === "turn/started" && isRecord(turn) && typeof turn.id === "string") interrupt(fromThread, turn.id);
   });
-  const timer = setTimeout(stop, SUB_AGENT_LINGER_MS);
+  const timer = setTimeout(() => stop(), SUB_AGENT_LINGER_MS);
   timer.unref?.();
+  function stop() {
+    watching = false;
+    clearTimeout(timer);
+    unsubscribe();
+  }
 }
 
 /** The query of a web search Codex started, for the run's activity; null for any other notification. */
@@ -644,10 +660,11 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
         fail(new Error(message));
       };
       const noteSubAgent = (notification: AppServerNotification) => {
-        const started = codexSubAgentStarted(notification);
-        if (started === null || subAgents.has(started.threadId)) return;
-        subAgents.set(started.threadId, null);
-        const name = started.path.replace(/^\/root\/?/, "") || started.path;
+        const activity = codexSubAgentActivity(notification);
+        if (activity === null || activity.threadId === threadId || subAgents.has(activity.threadId)) return;
+        subAgents.set(activity.threadId, null);
+        if (activity.kind !== "started") return;
+        const name = activity.path.replace(/^\/root\/?/, "") || activity.path;
         context.status("Started a sub-agent", `${name}: it can reason and report back; Studio actions stay with the main agent.`);
       };
       /**
@@ -932,7 +949,7 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
         stopRequests();
         stopNotifications();
         stopDisconnect();
-        if (subAgents.size > 0 && !disconnected) stopLateSubAgents(options.appServer, subAgents);
+        if (subAgents.size > 0 && !disconnected) stopLateSubAgents(options.appServer, threadId, subAgents);
       }
     },
   };

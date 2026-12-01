@@ -80,23 +80,6 @@ export const CODEX_LOCKDOWN_ARGS: readonly string[] = [
   ...CODEX_DISABLED_SETTINGS.flatMap((setting) => ["-c", setting]),
 ];
 
-/**
- * Thread settings for a ChatGPT run at the "ultra" effort, which Codex
- * describes as maximum reasoning with automatic task delegation: sub-agents.
- *
- * Sub-agents are turned on for this thread only. A sub-agent thread does not
- * inherit the app-server's launch overrides (`CODEX_LOCKDOWN_ARGS`): one
- * started under them alone offered Codex's shell, image tools and ChatGPT
- * connectors. It does inherit its parent thread's settings, so the same
- * lockdown is repeated here, which leaves a sub-agent the main thread's own
- * surface minus Roqer's tools: it can reason and report back, while every
- * Studio action stays with the main thread and its approvals.
- */
-export function codexDelegatingThreadConfig(webSearch: boolean): Record<string, unknown> {
-  const features = Object.fromEntries(CODEX_DISABLED_FEATURES.map((feature) => [feature, feature === "multi_agent"]));
-  return { features, web_search: webSearch ? "live" : "disabled" };
-}
-
 export function codexAppServerArgs(): string[] {
   return ["app-server", ...CODEX_LOCKDOWN_ARGS, "--stdio"];
 }
@@ -120,6 +103,23 @@ export function codexChildEnvironment(base: NodeJS.ProcessEnv, codexHome?: strin
   delete environment.ROBLOX_STUDIO_AUTH_TOKEN;
   if (codexHome !== undefined) environment.CODEX_HOME = codexHome;
   return environment;
+}
+
+/**
+ * Thread settings for a ChatGPT run at the "ultra" effort, which Codex
+ * describes as maximum reasoning with automatic task delegation: sub-agents.
+ *
+ * Sub-agents are turned on for this thread only. A sub-agent thread does not
+ * inherit the app-server's launch overrides (`CODEX_LOCKDOWN_ARGS`): one
+ * started under them alone offered Codex's shell, image tools and ChatGPT
+ * connectors. It does inherit its parent thread's settings, so the same
+ * lockdown is repeated here, which leaves a sub-agent the main thread's own
+ * surface minus Roqer's tools: it can reason and report back, while every
+ * Studio action stays with the main thread and its approvals.
+ */
+export function codexDelegatingThreadConfig(webSearch: boolean): Record<string, unknown> {
+  const features = Object.fromEntries(CODEX_DISABLED_FEATURES.map((feature) => [feature, feature === "multi_agent"]));
+  return { features, web_search: webSearch ? "live" : "disabled" };
 }
 
 const isRecord = (value: unknown): value is JsonRecord =>
