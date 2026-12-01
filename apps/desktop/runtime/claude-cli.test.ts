@@ -439,6 +439,19 @@ test("A Claude Code that lists no models is reported, not shown as an empty pick
   assert.match(catalog.message ?? "", /did not list any models/);
 });
 
+test("a model that goes from Extra high to Max also offers Ultra, which is ultracode; an older one does not", () => {
+  const { catalog } = parseClaudeModels([
+    { value: "opus", displayName: "Opus", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    // Opus 4.6 and Sonnet 4.6 list Max but start with ultracode off.
+    { value: "claude-old", displayName: "Old", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "max"] },
+  ]);
+  const opus = catalog.models[0].supportedReasoningEfforts;
+  assert.deepEqual(opus.map((entry) => entry.reasoningEffort), ["low", "medium", "high", "xhigh", "max", "ultra"]);
+  assert.match(opus.at(-1)?.description ?? "", /^Ultracode: Max, and Claude runs workflows of sub-agents/);
+  assert.equal(catalog.models[0].defaultReasoningEffort, "high", "never the default");
+  assert.deepEqual(catalog.models[1].supportedReasoningEfforts.map((entry) => entry.reasoningEffort), ["low", "medium", "high", "max"]);
+});
+
 test("A model without effort selection still declares one effort for the picker", () => {
   const { catalog, effortModels } = parseClaudeModels([{ value: "haiku", displayName: "Haiku" }]);
   assert.equal(catalog.defaultModelId, "haiku");

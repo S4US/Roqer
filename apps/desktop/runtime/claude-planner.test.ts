@@ -2002,3 +2002,137 @@ test("on a Claude Code without reasoning summaries, the run's reasoning total ne
     await run.cleanup();
   }
 });
+
+import { backgroundTaskUpdate } from "./claude-planner";
+
+test("at Ultra, Claude Code starts at Max with ultracode on and its Workflow tool, and below it without them", { timeout: 3000 }, async () => {
+  const ultra = await noteRun({ effort: "ultra" });
+  try {
+    const args = ultra.args();
+    assert.equal(argAfter(args, "--effort"), "max", "ultracode is not a level of --effort");
+    assert.deepEqual(JSON.parse(argAfter(args, "--settings") ?? "{}"), { ultracode: true, enableWorkflows: true });
+    assert.equal(argAfter(args, "--tools"), "Workflow", "the only tool of Claude Code's own it gets");
+    assert.ok(argAfter(args, "--allowedTools")?.split(",").includes("Workflow"));
+  } finally {
+    await ultra.cleanup();
+  }
+  const max = await noteRun({ effort: "max" });
+  try {
+    const args = max.args();
+    assert.equal(argAfter(args, "--effort"), "max");
+    assert.equal(args.includes("--settings"), false);
+    assert.equal(argAfter(args, "--tools"), "");
+    assert.equal(argAfter(args, "--allowedTools")?.split(",").includes("Workflow"), false);
+  } finally {
+    await max.cleanup();
+  }
+});
+
+const workflowRunning = (taskIds: string[]) => ({ type: "system", subtype: "background_tasks_changed", tasks: taskIds.map((task_id) => ({ task_id, task_type: "local_workflow", description: "Audit the map" })) });
+
+test("a turn that ends while its workflow runs does not end the run; the turn Claude Code starts when it finishes does", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra" });
+  try {
+    run.echo(0);
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "Auditing the map with three agents." }] } });
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "system", subtype: "task_started", task_id: "task-1", task_type: "local_workflow", description: "Audit the map" });
+    run.child.writeLine({ type: "result", subtype: "success", result: "Auditing the map with three agents." });
+    await sleep(80);
+    assert.equal(run.finished(), false, "the workflow is still running");
+    run.child.writeLine({ type: "system", subtype: "task_progress", task_id: "task-1", description: "Audit: spawn points" });
+    run.child.writeLine({ type: "system", subtype: "task_notification", task_id: "task-1", status: "completed", summary: "Dynamic workflow \"Audit the map\" completed" });
+    run.child.writeLine(workflowRunning([]));
+    await sleep(40);
+    assert.equal(run.finished(), false, "waiting for the turn that reads the workflow");
+    run.child.writeLine({ type: "system", subtype: "init", tools: [...PROVIDER_TOOLS, "Workflow"] });
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "Found two unreachable spawns." }] } });
+    run.child.writeLine({ type: "result", subtype: "success", result: "Found two unreachable spawns." });
+    assert.equal(await run.running, "Auditing the map with three agents.\n\nFound two unreachable spawns.");
+    assert.ok(run.statuses.includes("Started a workflow"));
+    assert.ok(run.statuses.includes("Workflow finished"));
+    assert.equal(run.kept(), true, "nothing runs in the process any more");
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("a workflow whose follow-up turn never starts ends the run with what it has", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra", noteTurnTimeoutMs: 60 });
+  try {
+    run.echo(0);
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "Started the audit." }] } });
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "result", subtype: "success", result: "Started the audit." });
+    run.child.writeLine({ type: "system", subtype: "task_notification", task_id: "task-1", status: "failed", summary: "Dynamic workflow \"Audit the map\" failed" });
+    run.child.writeLine(workflowRunning([]));
+    assert.equal(await run.running, "Started the audit.");
+    assert.ok(run.statuses.includes("Workflow failed"));
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("stopping a run during its workflow ends the Claude Code process the workflow runs in", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra" });
+  try {
+    run.echo(0);
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "result", subtype: "success", result: "Started the audit." });
+    await sleep(20);
+    run.controller.abort();
+    await assert.rejects(run.running, /cancelled/);
+    assert.equal(run.child.killed, true);
+    assert.equal(run.kept(), false);
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("Claude Code's background-task messages are read for the run's activity, and nothing else is", () => {
+  assert.deepEqual(backgroundTaskUpdate(workflowRunning(["a", "b"])), { kind: "running", taskIds: ["a", "b"] });
+  assert.deepEqual(backgroundTaskUpdate({ type: "system", subtype: "background_tasks_changed", tasks: [] }), { kind: "running", taskIds: [] });
+  assert.deepEqual(backgroundTaskUpdate({ type: "system", subtype: "task_started", description: "Audit the map" }), { kind: "started", description: "Audit the map" });
+  assert.deepEqual(backgroundTaskUpdate({ type: "system", subtype: "task_notification", status: "completed", summary: "Done" }), { kind: "ended", status: "completed", summary: "Done" });
+  assert.equal(backgroundTaskUpdate({ type: "system", subtype: "init" }), null);
+  assert.equal(backgroundTaskUpdate({ type: "assistant", subtype: "task_started" }), null);
+});
+
+test("a workflow that finishes before its turn's result still gets the turn Claude Code starts to read it", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra" });
+  try {
+    run.echo(0);
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "system", subtype: "task_notification", task_id: "task-1", status: "completed", summary: "Dynamic workflow \"Count\" completed" });
+    run.child.writeLine(workflowRunning([]));
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "The workflow is running." }] } });
+    run.child.writeLine({ type: "result", subtype: "success", result: "The workflow is running." });
+    await sleep(60);
+    assert.equal(run.finished(), false, "Claude Code starts a turn for the finished workflow");
+    run.child.writeLine({ type: "system", subtype: "init", tools: [...PROVIDER_TOOLS, "Workflow"] });
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "It returned 42." }] } });
+    run.child.writeLine({ type: "result", subtype: "success", result: "It returned 42." });
+    assert.equal(await run.running, "The workflow is running.\n\nIt returned 42.");
+    assert.equal(run.kept(), true);
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("a run is not called stalled while a workflow runs, however quiet its sub-agents are", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra", stallMs: 60 });
+  try {
+    run.echo(0);
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "result", subtype: "success", result: "Started." });
+    await sleep(250);
+    assert.equal(run.finished(), false, "a quiet workflow is not a stall");
+    run.child.writeLine({ type: "system", subtype: "task_notification", task_id: "task-1", status: "completed", summary: "Done" });
+    run.child.writeLine(workflowRunning([]));
+    run.child.writeLine({ type: "system", subtype: "init", tools: [...PROVIDER_TOOLS, "Workflow"] });
+    run.child.writeLine({ type: "result", subtype: "success", result: "All checked." });
+    assert.equal(await run.running, "Started.\n\nAll checked.");
+  } finally {
+    await run.cleanup();
+  }
+});

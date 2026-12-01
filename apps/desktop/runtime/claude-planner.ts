@@ -13,7 +13,7 @@ import { isGatewayOperation } from "../shared/gateway-operations";
 import { isKnownTool } from "../shared/mcp-tools";
 import type { AgentDefinition } from "./agent-definition";
 import type { ProviderStatus, ReasoningEffort } from "../shared/provider";
-import type { ClaudeLauncher } from "./claude-cli";
+import { CLAUDE_ULTRACODE_EFFORT, type ClaudeLauncher } from "./claude-cli";
 import type { SkillLibrary } from "./skill-library";
 import { createSkillToolRunner, SKILL_TOOL_NAME, type SkillToolRunner } from "./skill-tool";
 import { STUDIO_TOOL_NAME } from "./studio-tools";
@@ -190,6 +190,19 @@ function systemPrompt(options: ClaudePlannerOptions, autoPlaytest: boolean, webS
  */
 export const CLAUDE_WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
 
+/**
+ * Claude Code's tool for dynamic workflows, given to a run at ultracode only.
+ * A workflow's script has no Node APIs, and its sub-agents get the run's own
+ * tool list: Roqer's tools, reached through Roqer's MCP server and its
+ * approvals, and nothing of Claude Code's own.
+ */
+export const CLAUDE_WORKFLOW_TOOL = "Workflow";
+
+/** Whether a run starts Claude Code with ultracode: the "ultra" effort, on a model that takes `--effort`. */
+export function claudeUltracode(options: Pick<ClaudePlannerOptions, "effort" | "supportsEffort">): boolean {
+  return options.supportsEffort && options.effort === CLAUDE_ULTRACODE_EFFORT;
+}
+
 /** The searches and page reads in one of the main agent's messages, for the run's activity. */
 export function webToolUses(message: JsonRecord): Array<{ label: string; detail: string }> {
   if (message.parent_tool_use_id != null) return [];
@@ -236,6 +249,9 @@ function buildArguments(
   options: ClaudePlannerOptions, configPath: string, systemPromptPath: string, ref: SessionRef | null = null, slashCommands = false,
   webSearch = false,
 ): string[] {
+  // Roqer's compaction process only runs `/compact`, so it never needs workflows.
+  const ultracode = claudeUltracode(options) && !slashCommands;
+  const ownTools = [...(webSearch ? CLAUDE_WEB_TOOLS : []), ...(ultracode ? [CLAUDE_WORKFLOW_TOOL] : [])];
   const args = [
     "--print",
     "--input-format", "stream-json",
@@ -253,18 +269,22 @@ function buildArguments(
     "--system-prompt-file", systemPromptPath,
     // Roqer owns every Studio action, so Claude Code keeps none of its own
     // tools: no shell, filesystem, subagents, or ambient native skills. The
-    // one exception is its web search and page reading, when the user turned
-    // web search on for the chat.
-    "--tools", webSearch ? CLAUDE_WEB_TOOLS.join(",") : "",
+    // exceptions are its web search and page reading, when the user turned
+    // web search on for the chat, and its workflows at ultracode.
+    "--tools", ownTools.join(","),
     // Only Roqer's own compaction process takes a slash command; a run's
     // prompt is the user's text and is never read as one.
     ...(slashCommands ? [] : ["--disable-slash-commands"]),
     "--setting-sources", "",
     "--strict-mcp-config",
     "--mcp-config", configPath,
-    "--allowedTools", [...qualifiedToolNames(options), ...(webSearch ? CLAUDE_WEB_TOOLS : [])].join(","),
+    "--allowedTools", [...qualifiedToolNames(options), ...ownTools].join(","),
   ];
-  if (options.supportsEffort) args.push("--effort", options.effort);
+  // Ultracode is not a level of `--effort`: it runs at Max with the setting on.
+  if (options.supportsEffort) args.push("--effort", options.effort === CLAUDE_ULTRACODE_EFFORT ? "max" : options.effort);
+  // Workflows are turned on here because Roqer starts Claude Code without the
+  // user's own settings; an administrator's managed settings still win.
+  if (ultracode) args.push("--settings", JSON.stringify({ ultracode: true, enableWorkflows: true }));
   // Without it a model that hides its reasoning streams empty thinking blocks;
   // summarized, it streams a readable account of what it is working out.
   if (options.thinkingSummaries === true) args.push("--thinking-display", "summarized");
@@ -898,6 +918,32 @@ export function compactionUpdate(message: JsonRecord): CompactionUpdate | null {
   return null;
 }
 
+/**
+ * What Claude Code says about the work it runs in the background: at
+ * ultracode, a dynamic workflow. `running` is the whole list of what is still
+ * running, sent each time it changes.
+ */
+export type BackgroundTaskUpdate =
+  | { kind: "running"; taskIds: string[] }
+  | { kind: "started"; description: string }
+  | { kind: "progress"; description: string }
+  | { kind: "ended"; status: string; summary: string };
+
+export function backgroundTaskUpdate(message: JsonRecord): BackgroundTaskUpdate | null {
+  if (message.type !== "system") return null;
+  const text = (value: unknown) => typeof value === "string" ? value.trim().slice(0, 300) : "";
+  if (message.subtype === "background_tasks_changed") {
+    const tasks = Array.isArray(message.tasks) ? message.tasks.filter(isRecord) : [];
+    return { kind: "running", taskIds: tasks.map((task) => text(task.task_id)).filter((id) => id !== "") };
+  }
+  if (message.subtype === "task_started") return { kind: "started", description: text(message.description) || "A workflow" };
+  if (message.subtype === "task_progress") return { kind: "progress", description: text(message.description) };
+  if (message.subtype === "task_notification") {
+    return { kind: "ended", status: text(message.status) || "ended", summary: text(message.summary) };
+  }
+  return null;
+}
+
 /** "180k tokens of earlier work summarized in 48 s", with whatever Claude Code reported. */
 export function compactedDetail(update: Extract<CompactionUpdate, { kind: "compacted" }>): string {
   const tokens = update.preTokens === null
@@ -1035,6 +1081,28 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
       const unread: string[] = [];
       /** After a turn ended with notes unread: waiting for the turn Claude Code starts for them. */
       let noteTurn: ReturnType<typeof setTimeout> | null = null;
+      /** The background work Claude Code last said is running: at ultracode, its workflows. */
+      let backgroundTasks: string[] = [];
+      /**
+       * A turn ended while a workflow still ran. Claude Code starts a turn of
+       * its own when the workflow finishes, to read what it found, and the run
+       * goes on until that turn ends too.
+       */
+      let awaitingWorkflow = false;
+      /** After the last workflow finished: waiting for the turn Claude Code starts for it. */
+      let workflowTurn: ReturnType<typeof setTimeout> | null = null;
+      /**
+       * A workflow ended during the current turn. Claude Code still starts a
+       * turn to read it, even when it finished before this turn's result.
+       */
+      let workflowEndedThisTurn = false;
+      /**
+       * Holds the stall clock while a workflow runs: its sub-agents' replies
+       * do not stream, and one long one on a large model can outlast it.
+       */
+      const workflowHold: { release: (() => void) | null } = { release: null };
+      /** What the last turn's result said, for a run that ends between turns. */
+      let lastSummary = "";
       let notePoll: ReturnType<typeof setInterval> | null = null;
       const sendNotes = (notes: readonly SteerNote[]) => {
         const texts = notes.map((note) => steerText(note.text));
@@ -1130,6 +1198,14 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
       });
 
       const limitWarnings = new LimitWarnings("Claude", (label, detail) => context.status(label, detail));
+      /** Wait for the turn Claude Code starts for a finished workflow; one that never starts ends the run with what it has. */
+      const awaitWorkflowTurn = () => {
+        if (workflowTurn !== null) return;
+        workflowTurn = setTimeout(() => {
+          workflowTurn = null;
+          finish(prose.text().trim() || lastSummary || "Claude finished the turn.");
+        }, options.noteTurnTimeoutMs ?? NOTE_TURN_TIMEOUT_MS);
+      };
       const onMessage = (message: JsonRecord) => {
         if (settled || context.signal.aborted) return;
         // Any output is progress: with partial messages on, thinking streams
@@ -1147,6 +1223,25 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
           // which says when it resets; this is only the warning before it.
           const warning = claudeLimitWarning(message.rate_limit_info);
           if (warning !== null) limitWarnings.warn(warning);
+          return;
+        }
+
+        const task = backgroundTaskUpdate(message);
+        if (task !== null) {
+          if (task.kind === "started") context.status("Started a workflow", task.description);
+          else if (task.kind === "progress" && task.description !== "") context.progress(`Workflow: ${task.description}`);
+          else if (task.kind === "ended") {
+            workflowEndedThisTurn = true;
+            context.status(task.status === "completed" ? "Workflow finished" : `Workflow ${task.status}`, task.summary);
+          } else if (task.kind === "running") {
+            backgroundTasks = task.taskIds;
+            if (backgroundTasks.length > 0 && workflowHold.release === null) workflowHold.release = watchdog.hold();
+            if (backgroundTasks.length === 0 && workflowHold.release !== null) {
+              workflowHold.release();
+              workflowHold.release = null;
+            }
+            if (backgroundTasks.length === 0 && awaitingWorkflow) awaitWorkflowTurn();
+          }
           return;
         }
 
@@ -1176,6 +1271,16 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
             return;
           }
           if (session !== undefined && typeof message.model === "string") session.mainModel = message.model;
+          workflowEndedThisTurn = false;
+          if (awaitingWorkflow) {
+            // The turn Claude Code started for a finished workflow: its reply is this run's too.
+            awaitingWorkflow = false;
+            if (workflowTurn !== null) clearTimeout(workflowTurn);
+            workflowTurn = null;
+            streaming = false;
+            prose.beginSegment();
+            turnProseStart = prose.text().length;
+          }
           context.progress(waitingLabel);
           return;
         }
@@ -1270,7 +1375,17 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
           // to the model in a turn Claude Code starts for it, and the run
           // goes on until that turn ends too.
           deliverNotes();
+          lastSummary = summary.trim();
           const ended = () => finish(prose.text().trim() || summary.trim() || "Claude finished the turn.");
+          if (backgroundTasks.length > 0 || workflowEndedThisTurn) {
+            // A workflow is still running, or ended during this turn: Claude
+            // Code starts a turn to read it, and the run ends with that turn.
+            awaitingWorkflow = true;
+            workflowEndedThisTurn = false;
+            if (backgroundTasks.length > 0) context.progress("Waiting for the workflow", "Claude reads what it found when it finishes.");
+            else awaitWorkflowTurn();
+            return;
+          }
           if (unread.length === 0) {
             ended();
             return;
@@ -1393,12 +1508,14 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
       } finally {
         if (notePoll !== null) clearInterval(notePoll);
         if (noteTurn !== null) clearTimeout(noteTurn);
+        if (workflowTurn !== null) clearTimeout(workflowTurn);
+        workflowHold.release?.();
         context.signal.removeEventListener("abort", onAbort);
         watchdog.signal.removeEventListener("abort", onStall);
         watchdog.stop();
         if (session !== undefined) {
           session.bind(null);
-          if (succeeded && chatId !== undefined && session.alive && unread.length === 0) {
+          if (succeeded && chatId !== undefined && session.alive && unread.length === 0 && backgroundTasks.length === 0) {
             session.lastPrompt = context.prompt;
             options.sessions!.put(chatId, session);
           } else {
