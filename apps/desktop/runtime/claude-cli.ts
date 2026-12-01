@@ -64,6 +64,16 @@ const EFFORT_DESCRIPTIONS: Partial<Record<ReasoningEffort, string>> = {
   max: "Correctness over cost.",
 };
 
+/**
+ * Claude Code's ultracode: the model's Max effort, plus standing permission
+ * to run dynamic workflows, scripts that fan a task out to sub-agents, on
+ * every substantial task. Roqer offers it as the "ultra" effort of a model
+ * that goes up to Max, the way Codex's Ultra is Max with delegation; the
+ * planner starts Claude Code at Max with ultracode on (see `buildArguments`).
+ */
+export const CLAUDE_ULTRACODE_EFFORT: ReasoningEffort = "ultra";
+const ULTRACODE_DESCRIPTION = "Ultracode: Max, and Claude runs workflows of sub-agents on every substantial task. Uses your plan much faster.";
+
 /** What a run starts at when the user has not chosen, if the model offers it. */
 const PREFERRED_DEFAULT_EFFORT: ReasoningEffort = "high";
 
@@ -146,10 +156,13 @@ export function parseClaudeModels(value: unknown): ClaudeModelListing {
       ? entry.supportedEffortLevels.filter(isReasoningEffort)
       : [];
     const supportedReasoningEfforts = efforts.length > 0
-      ? efforts.map((reasoningEffort) => ({
-        reasoningEffort,
-        ...(EFFORT_DESCRIPTIONS[reasoningEffort] ? { description: EFFORT_DESCRIPTIONS[reasoningEffort] } : {}),
-      }))
+      ? [
+        ...efforts.map((reasoningEffort) => ({
+          reasoningEffort,
+          ...(EFFORT_DESCRIPTIONS[reasoningEffort] ? { description: EFFORT_DESCRIPTIONS[reasoningEffort] } : {}),
+        })),
+        ...(efforts.includes("max") ? [{ reasoningEffort: CLAUDE_ULTRACODE_EFFORT, description: ULTRACODE_DESCRIPTION }] : []),
+      ]
       : [NO_EFFORT_SELECTION];
     if (efforts.length > 0) effortModels.add(entry.value);
     models.push({

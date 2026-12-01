@@ -91,6 +91,20 @@ subscription sign-in, so with one set a run would bill that key instead of your
 plan. A Claude chat keeps its Claude Code conversation between runs; see
 [Long Claude chats](projects.md) for what is kept and where.
 
+Claude Code runs with none of its own tools, sub-agents included. The one
+exception is the **Ultra** effort, offered for a model that goes up to Max:
+it is Claude Code's ultracode. The run starts at Max with ultracode on, so on
+every substantial task Claude writes a dynamic workflow, a script that hands
+the work to several sub-agents and then checks what they found. A workflow's
+sub-agents have the run's own tools and nothing more: Roqer's tools, through
+Roqer's approvals and limits, and no shell or files. The run's activity shows
+each workflow as it starts and ends. Claude Code runs a workflow in the
+background, so a run goes on until the turn in which Claude reads what the
+workflow found, and stopping the run stops its workflow. Every sub-agent uses
+your plan, so an Ultra run can use many times more of it than Max, and take
+much longer. An administrator's managed settings that turn workflows off still
+apply.
+
 **Use your Studio selection** in Settings → Roblox is off by default. Turn it
 on, and while the window is in front and the chat's place is connected, the
 composer shows what is selected in Studio. Send with that chip showing and Roqer reads
