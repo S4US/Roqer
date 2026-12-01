@@ -85,6 +85,17 @@ Claude subscription through Claude Code, their Google account through the
 Antigravity CLI (`agy`), or a model endpoint they configure in Settings. One
 run can be active across the app at a time, against one Studio place.
 
+Codex runs with its own tools turned off, sub-agents included. The one
+exception is the **Ultra** effort, which Codex describes as maximum reasoning
+with automatic task delegation. At Ultra a ChatGPT run may hand parts of its
+thinking to sub-agents. They get the same lockdown as the main agent and none
+of Roqer's tools, so they can reason and report back while every Studio action
+still goes through the main agent and your approvals. The run's activity
+lists each sub-agent it starts, and stopping the run, or its end, stops them
+too. Sub-agents use your plan as the main agent does, so an Ultra run can use
+much more of it. Moving a chat to or from Ultra starts a new Codex
+conversation, which is given the chat so far.
+
 Claude Code is started without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
 even when they are set in your environment. Claude Code prefers those to the
 subscription sign-in, so with one set a run would bill that key instead of your
@@ -131,7 +142,9 @@ the number of requests and a price when the provider gives them.
   estimate at API list prices: on a subscription it is a yardstick for
   comparing runs, not what you pay.
 - **Codex:** Roqer counts the thread's input, cache reads and output. There is
-  no request count or price, and cache writes are not shown apart.
+  no request count or price, and cache writes are not shown apart. At the
+  Ultra effort the sub-agents' own tokens are not in the figure, though they
+  count against your plan.
 - **A configured endpoint** is counted the same way as Codex, with the number
   of responses as its requests.
 - **The Antigravity CLI** reports input, cache reads and output, with the

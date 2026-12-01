@@ -2,7 +2,7 @@
 import type { RunUsage } from "../shared/run-events";
 import type { AgentDefinition } from "./agent-definition";
 import type { ProviderStatus, ReasoningEffort } from "../shared/provider";
-import type { AppServerNotification, AppServerRequest, AppServerRequestHandler } from "./codex-app-server";
+import { codexDelegatingThreadConfig, type AppServerNotification, type AppServerRequest, type AppServerRequestHandler } from "./codex-app-server";
 import type { McpToolImage } from "./mcp-types";
 import type { SkillLibrary } from "./skill-library";
 import { createIconToolRunner, iconToolDefinition, ICON_TOOL_NAME } from "./icon-tool";
@@ -134,6 +134,9 @@ function textToolRunner(
  * whose edits the read-only sandbox refuses instead. This list is the backstop
  * for a Codex version that offers one anyway: an item of any other type,
  * including one a later Codex adds, ends the turn.
+ *
+ * At the "ultra" effort the thread may delegate to sub-agents (see
+ * `codexDelegatingThreadConfig`), and only then do their items pass.
  */
 const CODEX_PASSIVE_ITEM_TYPES: ReadonlySet<string> = new Set([
   "userMessage",
@@ -148,6 +151,28 @@ const CODEX_PASSIVE_ITEM_TYPES: ReadonlySet<string> = new Set([
   "exitedReviewMode",
   "sleep",
 ]);
+
+/** Codex's items for starting, messaging and waiting on sub-agents. */
+const CODEX_SUB_AGENT_ITEM_TYPES: ReadonlySet<string> = new Set(["collabAgentToolCall", "subAgentActivity"]);
+
+/** The effort at which Codex delegates to sub-agents. */
+export const CODEX_DELEGATING_EFFORT: ReasoningEffort = "ultra";
+
+/**
+ * A sub-agent named by a `subAgentActivity` item: its own thread, where it
+ * sits under the run's main agent, and what happened to it. `started` is a
+ * new one; `interacted` is one the thread already had, sent more work, as a
+ * kept thread's next message can do. On a sub-agent's own thread the item
+ * can name the main agent it reports to, which the caller leaves out.
+ */
+export function codexSubAgentActivity(notification: AppServerNotification): { threadId: string; path: string; kind: string } | null {
+  if (notification.method !== "item/started") return null;
+  const item = notification.params.item;
+  if (!isRecord(item) || item.type !== "subAgentActivity") return null;
+  if (typeof item.agentThreadId !== "string" || item.agentThreadId === "") return null;
+  const path = typeof item.agentPath === "string" && item.agentPath !== "" ? item.agentPath : item.agentThreadId;
+  return { threadId: item.agentThreadId, path, kind: typeof item.kind === "string" ? item.kind : "" };
+}
 
 const CODEX_ITEM_DESCRIPTIONS: Readonly<Record<string, string>> = {
   commandExecution: "shell",
@@ -165,13 +190,54 @@ const CODEX_ITEM_DESCRIPTIONS: Readonly<Record<string, string>> = {
  * passive. Web search is the one built-in tool the user can turn on for a
  * chat; its items pass only then.
  */
-export function disallowedCodexItem(notification: AppServerNotification, allowed: { webSearch?: boolean } = {}): string | null {
+export function disallowedCodexItem(
+  notification: AppServerNotification, allowed: { webSearch?: boolean; subAgents?: boolean } = {},
+): string | null {
   if (notification.method !== "item/started") return null;
   const item = notification.params.item;
   if (!isRecord(item) || typeof item.type !== "string") return null;
   if (CODEX_PASSIVE_ITEM_TYPES.has(item.type)) return null;
   if (item.type === "webSearch" && allowed.webSearch === true) return null;
+  if (CODEX_SUB_AGENT_ITEM_TYPES.has(item.type) && allowed.subAgents === true) return null;
   return CODEX_ITEM_DESCRIPTIONS[item.type] ?? `"${item.type}" tool`;
+}
+
+/** How long, after a run ends, a sub-agent turn that starts late is still stopped. */
+const SUB_AGENT_LINGER_MS = 60_000;
+
+/**
+ * Stop what is still running under a run that has ended, and keep stopping
+ * any sub-agent turn that starts for a while after: one already on its way
+ * when the run ended, or one a stopping sub-agent started. The chat's next
+ * message ends this at once: a kept thread's next run may send the same
+ * sub-agents more work, and watches them itself.
+ */
+function stopLateSubAgents(appServer: ChatGptAppServer, mainThreadId: string, subAgents: Map<string, string | null>): void {
+  const interrupt = (subThreadId: string, subTurnId: string) =>
+    void appServer.request("turn/interrupt", { threadId: subThreadId, turnId: subTurnId }).catch(() => undefined);
+  for (const [subThreadId, subTurnId] of subAgents) if (subTurnId !== null) interrupt(subThreadId, subTurnId);
+  const known = new Set(subAgents.keys());
+  let watching = true;
+  const unsubscribe = appServer.subscribe((notification) => {
+    if (!watching) return;
+    const fromThread = notification.params.threadId;
+    if (notification.method === "turn/started" && fromThread === mainThreadId) {
+      stop();
+      return;
+    }
+    if (typeof fromThread !== "string" || !known.has(fromThread)) return;
+    const activity = codexSubAgentActivity(notification);
+    if (activity !== null && activity.threadId !== mainThreadId) known.add(activity.threadId);
+    const turn = notification.params.turn;
+    if (notification.method === "turn/started" && isRecord(turn) && typeof turn.id === "string") interrupt(fromThread, turn.id);
+  });
+  const timer = setTimeout(() => stop(), SUB_AGENT_LINGER_MS);
+  timer.unref?.();
+  function stop() {
+    watching = false;
+    clearTimeout(timer);
+    unsubscribe();
+  }
 }
 
 /** The query of a web search Codex started, for the run's activity; null for any other notification. */
@@ -388,7 +454,9 @@ export type CodexThreadStore = ProviderSessionStore<CodexThread>;
 
 /**
  * Everything fixed when a thread starts. Model and effort are not in it: Codex
- * takes both per turn, so changing either keeps the conversation. The Studio
+ * takes both per turn, so changing either keeps the conversation. Whether the
+ * thread may delegate is, since sub-agents are a thread setting: moving to or
+ * from "ultra" starts a new thread. The Studio
  * place is in it: a thread that read one place's scripts and parts would carry
  * them into a run against another.
  */
@@ -403,10 +471,13 @@ function threadKey(
     // edit starts a new one. None adds nothing, so a key from before they
     // existed still matches.
     ...(projectInstructions === undefined ? [] : [projectInstructions]),
+    // Absent for every other effort, so a key from before it existed still matches.
+    ...(options.effort === CODEX_DELEGATING_EFFORT ? ["delegates"] : []),
   ]);
 }
 
 async function startThread(options: ChatGptPlannerOptions, autoPlaytest: boolean, webSearch = false, projectInstructions?: string): Promise<string> {
+  const delegates = options.effort === CODEX_DELEGATING_EFFORT;
   const started = await options.appServer.request("thread/start", {
     model: options.model,
     modelProvider: "openai",
@@ -422,7 +493,9 @@ async function startThread(options: ChatGptPlannerOptions, autoPlaytest: boolean
     // CODEX_LOCKDOWN_ARGS); a chat the user turned it on for asks for it on
     // its own thread. A Codex that takes no per-thread override leaves the
     // model without search, and the run's activity then shows no searches.
-    ...(webSearch ? { config: { web_search: "live" } } : {}),
+    ...(delegates
+      ? { config: codexDelegatingThreadConfig(webSearch) }
+      : webSearch ? { config: { web_search: "live" } } : {}),
     dynamicTools: [
       dynamicToolSpec(),
       dynamicSkillSpec(options.skillLibrary),
@@ -503,10 +576,30 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
       let steerTimer: ReturnType<typeof setInterval> | null = null;
       /** Malformed Studio or Blender calls since the last well-formed one. */
       let malformedCalls = 0;
+      const delegates = options.effort === CODEX_DELEGATING_EFFORT;
+      /**
+       * The sub-agent threads started under this run, by the main agent or by
+       * another sub-agent, with the turn each is running (null between turns).
+       */
+      const subAgents = new Map<string, string | null>();
+      /**
+       * Interrupting the main turn does not stop its sub-agents: they carry on,
+       * and can start more, on the user's plan. Each running one is
+       * interrupted on its own thread instead.
+       */
+      const stopSubAgents = () => {
+        if (disconnected) return;
+        for (const [subThreadId, subTurnId] of subAgents) {
+          if (subTurnId === null) continue;
+          subAgents.set(subThreadId, null);
+          void options.appServer.request("turn/interrupt", { threadId: subThreadId, turnId: subTurnId }).catch(() => undefined);
+        }
+      };
 
       const finish = (status: string, summary: string) => {
         if (settled) return;
         settled = true;
+        stopSubAgents();
         completion.resolve({ status, summary });
       };
       const interrupt = () => {
@@ -519,6 +612,7 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
         settled = true;
         failed = true;
         if (interruptTurn) interrupt();
+        stopSubAgents();
         completion.reject(error);
       };
       const stopDisconnect = options.appServer.onDisconnect((error) => {
@@ -559,25 +653,68 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
       };
 
       const limitWarnings = new LimitWarnings("ChatGPT", (label, detail) => context.status(label, detail));
+      const stopBuiltIn = (builtIn: string) => {
+        const message = `ChatGPT tried to use Codex's built-in ${builtIn}, which Roqer does not allow: `
+          + "every action has to go through Roqer's own tools and approvals. The run was stopped.";
+        context.status("Stopped a built-in Codex tool", message);
+        fail(new Error(message));
+      };
+      const noteSubAgent = (notification: AppServerNotification) => {
+        const activity = codexSubAgentActivity(notification);
+        if (activity === null || activity.threadId === threadId || subAgents.has(activity.threadId)) return;
+        subAgents.set(activity.threadId, null);
+        if (activity.kind !== "started") return;
+        const name = activity.path.replace(/^\/root\/?/, "") || activity.path;
+        context.status("Started a sub-agent", `${name}: it can reason and report back; Studio actions stay with the main agent.`);
+      };
+      /**
+       * A sub-agent's thread, under the same rules as the main one: its work is
+       * the run's progress, a built-in tool it reaches for ends the run, and
+       * its own messages and turn endings are its report to the main agent,
+       * not the run's reply or its end.
+       */
+      const watchSubAgent = (subThreadId: string, notification: AppServerNotification) => {
+        if (notification.method === "turn/started") {
+          const turn = notification.params.turn;
+          subAgents.set(subThreadId, isRecord(turn) && typeof turn.id === "string" ? turn.id : null);
+          if (settled) stopSubAgents();
+          return;
+        }
+        if (notification.method === "turn/completed") {
+          subAgents.set(subThreadId, null);
+          return;
+        }
+        if (settled) return;
+        watchdog.progressed();
+        const builtIn = disallowedCodexItem(notification, { webSearch: context.webSearch, subAgents: true });
+        if (builtIn !== null) {
+          stopBuiltIn(builtIn);
+          return;
+        }
+        noteSubAgent(notification);
+      };
       const stopNotifications = options.appServer.subscribe((notification: AppServerNotification) => {
         // Usage belongs to the account, not a thread, so it is not filtered by one.
         if (notification.method === "account/rateLimits/updated") {
           if (!settled) for (const warning of codexLimitWarnings(notification.params.rateLimits)) limitWarnings.warn(warning);
           return;
         }
-        if (settled || notification.params.threadId !== threadId) return;
+        const fromThread = notification.params.threadId;
+        if (fromThread !== threadId) {
+          if (typeof fromThread === "string" && subAgents.has(fromThread)) watchSubAgent(fromThread, notification);
+          return;
+        }
+        if (settled) return;
         // Every notification on this thread is progress, reasoning included.
         watchdog.progressed();
         const searched = context.webSearch ? codexWebSearch(notification) : null;
         if (searched !== null) context.status("Searched the web", searched);
-        const builtIn = disallowedCodexItem(notification, { webSearch: context.webSearch });
+        const builtIn = disallowedCodexItem(notification, { webSearch: context.webSearch, subAgents: delegates });
         if (builtIn !== null) {
-          const message = `ChatGPT tried to use Codex's built-in ${builtIn}, which Roqer does not allow: `
-            + "every action has to go through Roqer's own tools and approvals. The run was stopped.";
-          context.status("Stopped a built-in Codex tool", message);
-          fail(new Error(message));
+          stopBuiltIn(builtIn);
           return;
         }
+        if (delegates) noteSubAgent(notification);
         if (isCompaction(notification)) {
           runSkillTool.clearCache();
           return;
@@ -812,6 +949,7 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
         stopRequests();
         stopNotifications();
         stopDisconnect();
+        if (subAgents.size > 0 && !disconnected) stopLateSubAgents(options.appServer, threadId, subAgents);
       }
     },
   };

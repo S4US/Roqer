@@ -15,6 +15,7 @@ import type { PlannerContext } from "./run-engine";
 import type { RunUsage } from "../shared/run-events";
 import type { RunTask } from "../shared/tasks";
 import type { SkillLibrary } from "./skill-library";
+import type { ReasoningEffort } from "../shared/provider";
 
 const AGENT: AgentDefinition = {
   id: "test-agent",
@@ -404,13 +405,13 @@ function lifecycleRun(
   signal = new AbortController().signal,
   overrides: {
     stallMs?: number; askUser?: PlannerContext["askUser"]; status?: PlannerContext["status"]; call?: PlannerContext["call"];
-    skillLibrary?: SkillLibrary; imageGeneration?: boolean;
+    skillLibrary?: SkillLibrary; imageGeneration?: boolean; effort?: ReasoningEffort; say?: PlannerContext["say"];
   } = {},
 ) {
   const context: PlannerContext = {
     prompt: "Inspect Studio", conversation: { messages: [], truncated: false }, images: [],
     instanceId: null, autoPlaytest: false, signal,
-    progress: () => undefined, outputTokens: () => undefined, contextUsage: () => undefined, runUsage: () => undefined, status: overrides.status ?? (() => undefined), say: () => undefined,
+    progress: () => undefined, outputTokens: () => undefined, contextUsage: () => undefined, runUsage: () => undefined, status: overrides.status ?? (() => undefined), say: overrides.say ?? (() => undefined),
     recordChange: () => undefined, recordEvidence: () => undefined, setTasks: () => undefined,
     tasks: () => [], changes: () => [], evidence: () => [], decisions: () => [], takeSteers: () => [],
     askUser: overrides.askUser ?? (async (_question, options) => options[0]),
@@ -418,7 +419,7 @@ function lifecycleRun(
     call: overrides.call ?? (async () => ({ ok: true, data: {}, text: "", httpStatus: 200, durationMs: 1 })),
   };
   return createChatGptPlanner({
-    appServer, cwd: "C:\\workbench", model: "gpt-test", effort: "medium", agent: AGENT, skillLibrary: overrides.skillLibrary ?? SKILLS,
+    appServer, cwd: "C:\\workbench", model: "gpt-test", effort: overrides.effort ?? "medium", agent: AGENT, skillLibrary: overrides.skillLibrary ?? SKILLS,
     ...(overrides.stallMs === undefined ? {} : { stallMs: overrides.stallMs }),
     ...(overrides.imageGeneration === undefined ? {} : { imageGeneration: overrides.imageGeneration }),
   }).run(context);
@@ -1185,4 +1186,161 @@ test("a Codex thread's developer instructions carry the project's instructions, 
     .map((request) => (request.params as { developerInstructions: string }).developerInstructions);
   assert.match(developer[0], /<project-instructions>[\s\S]*Use Knit for services\.\n<\/project-instructions>$/);
   assert.match(developer[1], /Use Nevermore\./);
+});
+
+test("Codex's sub-agent items pass only at the delegating effort, and nothing else comes with them", () => {
+  const item = (type: string) => ({ method: "item/started", params: { threadId: "thread-1", item: { type, id: `item-${type}` } } });
+  for (const type of ["subAgentActivity", "collabAgentToolCall"]) {
+    assert.equal(disallowedCodexItem(item(type)), "sub-agents");
+    assert.equal(disallowedCodexItem(item(type), { subAgents: true }), null);
+  }
+  assert.equal(disallowedCodexItem(item("commandExecution"), { subAgents: true }), "shell");
+  assert.equal(disallowedCodexItem(item("mcpToolCall"), { subAgents: true }), "MCP servers");
+  assert.equal(disallowedCodexItem(item("imageGeneration"), { subAgents: true }), "image generation");
+});
+
+test("an ultra thread turns sub-agents on with the whole lockdown repeated for them; other efforts change nothing", async () => {
+  const threadStart = async (effort: ReasoningEffort) => {
+    const appServer = new ManualAppServer();
+    const run = lifecycleRun(appServer, undefined, { effort });
+    await appServer.turnStarted.promise;
+    appServer.turnResponse.resolve({ turn: { id: "turn-1" } });
+    await new Promise((resolve) => setImmediate(resolve));
+    appServer.notificationListener?.({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+    await run;
+    return appServer.requests.find(({ method }) => method === "thread/start")?.params as { config?: { features?: Record<string, boolean>; web_search?: string } };
+  };
+  const ultra = await threadStart("ultra");
+  assert.equal(ultra.config?.features?.multi_agent, true);
+  assert.equal(ultra.config?.web_search, "disabled");
+  for (const feature of ["shell_tool", "unified_exec", "apps", "view_image", "image_generation", "multi_agent_v2", "plugins", "browser_use", "computer_use"]) {
+    assert.equal(ultra.config?.features?.[feature], false, `${feature} stays off for sub-agents`);
+  }
+  assert.equal((await threadStart("max")).config, undefined);
+});
+
+/** Start an ultra run whose main turn has begun, and say a sub-agent was started on `sub-1`. */
+async function ultraRunWithSubAgent(overrides: Parameters<typeof lifecycleRun>[2] = {}, signal?: AbortSignal) {
+  const appServer = new ManualAppServer();
+  const statuses: string[] = [];
+  const said: string[] = [];
+  const run = lifecycleRun(appServer, signal, {
+    effort: "ultra", status: (label, detail) => statuses.push(`${label}: ${detail ?? ""}`), say: (text) => said.push(text), ...overrides,
+  });
+  await appServer.turnStarted.promise;
+  appServer.turnResponse.resolve({ turn: { id: "turn-1" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  const notify = (notification: AppServerNotification) => appServer.notificationListener?.(notification);
+  notify({
+    method: "item/started",
+    params: { threadId: "thread-1", turnId: "turn-1", item: { type: "subAgentActivity", kind: "started", id: "spawn-1", agentThreadId: "sub-1", agentPath: "/root/check_layout" } },
+  });
+  notify({ method: "turn/started", params: { threadId: "sub-1", turn: { id: "sub-turn-1" } } });
+  return { appServer, run, statuses, said, notify };
+}
+
+const interrupts = (appServer: FakeAppServer) =>
+  appServer.requests.filter(({ method }) => method === "turn/interrupt").map(({ params }) => (params as { threadId: string }).threadId);
+
+test("at ultra a sub-agent's work is the run's progress, but its words and its turn's end are not the run's", async () => {
+  const { appServer, run, statuses, said, notify } = await ultraRunWithSubAgent({ stallMs: 200 });
+  assert.ok(statuses.some((status) => status.startsWith("Started a sub-agent: check_layout")));
+  // The main agent waits on the sub-agent, longer than the stall limit, while the sub-agent works.
+  for (let step = 0; step < 4; step += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    notify({ method: "item/started", params: { threadId: "sub-1", turnId: "sub-turn-1", item: { type: "reasoning", id: `r-${step}` } } });
+  }
+  notify({ method: "item/agentMessage/delta", params: { threadId: "sub-1", turnId: "sub-turn-1", itemId: "sub-msg", delta: "Sub-agent report." } });
+  notify({ method: "turn/completed", params: { threadId: "sub-1", turn: { id: "sub-turn-1", status: "completed" } } });
+  notify({ method: "item/agentMessage/delta", params: { threadId: "thread-1", turnId: "turn-1", itemId: "main-msg", delta: "Main answer." } });
+  notify({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+  assert.equal(await run, "Main answer.");
+  assert.equal(said.join("").includes("Sub-agent report."), false);
+  assert.deepEqual(interrupts(appServer), [], "a sub-agent that finished is not interrupted");
+});
+
+test("a built-in tool a sub-agent reaches for ends the run, and the main turn and the sub-agent are both interrupted", async () => {
+  const { appServer, run, notify } = await ultraRunWithSubAgent();
+  const rejected = assert.rejects(run, /built-in shell/);
+  notify({ method: "item/started", params: { threadId: "sub-1", turnId: "sub-turn-1", item: { type: "commandExecution", id: "cmd-1" } } });
+  await rejected;
+  assert.deepEqual(interrupts(appServer).sort(), ["sub-1", "thread-1"]);
+});
+
+test("stopping an ultra run interrupts its sub-agents, which Codex leaves running when only the main turn stops", async () => {
+  const controller = new AbortController();
+  const { appServer, run, notify } = await ultraRunWithSubAgent({}, controller.signal);
+  // A nested sub-agent, started by the first one.
+  notify({
+    method: "item/started",
+    params: { threadId: "sub-1", turnId: "sub-turn-1", item: { type: "subAgentActivity", kind: "started", id: "spawn-2", agentThreadId: "sub-2", agentPath: "/root/check_layout/measure" } },
+  });
+  notify({ method: "turn/started", params: { threadId: "sub-2", turn: { id: "sub-turn-2" } } });
+  const rejected = assert.rejects(run, /cancelled/);
+  controller.abort();
+  await rejected;
+  assert.deepEqual(interrupts(appServer).sort(), ["sub-1", "sub-2", "thread-1"]);
+  // One that starts a turn after the run ended is stopped too.
+  appServer.notificationListener?.({ method: "turn/started", params: { threadId: "sub-1", turn: { id: "sub-turn-3" } } });
+  assert.deepEqual(appServer.requests.filter(({ method }) => method === "turn/interrupt").at(-1)?.params, { threadId: "sub-1", turnId: "sub-turn-3" });
+});
+
+test("a main turn that ends while a sub-agent still works interrupts the sub-agent", async () => {
+  const { appServer, run, notify } = await ultraRunWithSubAgent();
+  notify({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+  await run;
+  assert.deepEqual(interrupts(appServer), ["sub-1"]);
+});
+
+test("below ultra a sub-agent item still ends the run", async () => {
+  const appServer = new ManualAppServer();
+  const run = lifecycleRun(appServer, undefined, { effort: "max" });
+  const rejected = assert.rejects(run, /built-in sub-agents/);
+  await appServer.turnStarted.promise;
+  appServer.turnResponse.resolve({ turn: { id: "turn-1" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  appServer.notificationListener?.({
+    method: "item/started",
+    params: { threadId: "thread-1", turnId: "turn-1", item: { type: "subAgentActivity", kind: "started", id: "spawn-1", agentThreadId: "sub-1" } },
+  });
+  await rejected;
+});
+
+test("a sub-agent the thread already had, sent more work, is watched like a new one", async () => {
+  const appServer = new ManualAppServer();
+  const statuses: string[] = [];
+  const run = lifecycleRun(appServer, undefined, { effort: "ultra", status: (label) => statuses.push(label) });
+  const rejected = assert.rejects(run, /built-in shell/);
+  await appServer.turnStarted.promise;
+  appServer.turnResponse.resolve({ turn: { id: "turn-1" } });
+  await new Promise((resolve) => setImmediate(resolve));
+  const notify = (notification: AppServerNotification) => appServer.notificationListener?.(notification);
+  // A kept thread's next message reuses a sub-agent from the message before.
+  notify({
+    method: "item/started",
+    params: { threadId: "thread-1", turnId: "turn-1", item: { type: "subAgentActivity", kind: "interacted", id: "talk-1", agentThreadId: "sub-1", agentPath: "/root/check_layout" } },
+  });
+  notify({ method: "turn/started", params: { threadId: "sub-1", turn: { id: "sub-turn-2" } } });
+  // Its own items can name the main agent it reports to; that is not a sub-agent.
+  notify({
+    method: "item/started",
+    params: { threadId: "sub-1", turnId: "sub-turn-2", item: { type: "subAgentActivity", kind: "interacted", id: "talk-2", agentThreadId: "thread-1", agentPath: "/root" } },
+  });
+  notify({ method: "item/started", params: { threadId: "sub-1", turnId: "sub-turn-2", item: { type: "commandExecution", id: "cmd-1" } } });
+  await rejected;
+  assert.equal(statuses.includes("Started a sub-agent"), false, "it was not started by this run");
+  assert.deepEqual(interrupts(appServer).sort(), ["sub-1", "thread-1"]);
+});
+
+test("the stop on late sub-agent turns ends when the chat's next message starts, so it cannot stop that run's sub-agents", async () => {
+  const { appServer, run, notify } = await ultraRunWithSubAgent();
+  notify({ method: "turn/completed", params: { threadId: "sub-1", turn: { id: "sub-turn-1", status: "completed" } } });
+  notify({ method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } } });
+  await run;
+  const linger = appServer.notificationListener;
+  assert.ok(linger, "late sub-agent turns are still watched after the run");
+  linger({ method: "turn/started", params: { threadId: "thread-1", turn: { id: "turn-2" } } });
+  linger({ method: "turn/started", params: { threadId: "sub-1", turn: { id: "sub-turn-2" } } });
+  assert.deepEqual(interrupts(appServer), [], "the next run's sub-agent turn is its own");
+  assert.equal(appServer.notificationListener, null, "the watch has ended");
 });

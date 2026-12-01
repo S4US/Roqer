@@ -105,6 +105,23 @@ export function codexChildEnvironment(base: NodeJS.ProcessEnv, codexHome?: strin
   return environment;
 }
 
+/**
+ * Thread settings for a ChatGPT run at the "ultra" effort, which Codex
+ * describes as maximum reasoning with automatic task delegation: sub-agents.
+ *
+ * Sub-agents are turned on for this thread only. A sub-agent thread does not
+ * inherit the app-server's launch overrides (`CODEX_LOCKDOWN_ARGS`): one
+ * started under them alone offered Codex's shell, image tools and ChatGPT
+ * connectors. It does inherit its parent thread's settings, so the same
+ * lockdown is repeated here, which leaves a sub-agent the main thread's own
+ * surface minus Roqer's tools: it can reason and report back, while every
+ * Studio action stays with the main thread and its approvals.
+ */
+export function codexDelegatingThreadConfig(webSearch: boolean): Record<string, unknown> {
+  const features = Object.fromEntries(CODEX_DISABLED_FEATURES.map((feature) => [feature, feature === "multi_agent"]));
+  return { features, web_search: webSearch ? "live" : "disabled" };
+}
+
 const isRecord = (value: unknown): value is JsonRecord =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
