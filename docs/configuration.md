@@ -92,15 +92,18 @@ plan. A Claude chat keeps its Claude Code conversation between runs; see
 [Long Claude chats](projects.md) for what is kept and where.
 
 Claude Code runs with none of its own tools, sub-agents included. The one
-exception is the **Ultra** effort, offered for a model that goes up to Max:
-it is Claude Code's ultracode. The run starts at Max with ultracode on, so on
+exception is the **Ultra** effort, offered for a model that goes from Extra
+high to Max (older models such as Opus 4.6 do not take it): it is Claude
+Code's ultracode. The run starts at Max with ultracode on, so on
 every substantial task Claude writes a dynamic workflow, a script that hands
 the work to several sub-agents and then checks what they found. A workflow's
 sub-agents have the run's own tools and nothing more: Roqer's tools, through
 Roqer's approvals and limits, and no shell or files. The run's activity shows
 each workflow as it starts and ends. Claude Code runs a workflow in the
 background, so a run goes on until the turn in which Claude reads what the
-workflow found, and stopping the run stops its workflow. Every sub-agent uses
+workflow found, and stopping the run stops its workflow. While a workflow
+runs, the run is never ended as stalled, since its sub-agents' replies do not
+stream. Every sub-agent uses
 your plan, so an Ultra run can use many times more of it than Max, and take
 much longer. An administrator's managed settings that turn workflows off still
 apply.

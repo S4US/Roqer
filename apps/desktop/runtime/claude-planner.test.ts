@@ -2097,3 +2097,42 @@ test("Claude Code's background-task messages are read for the run's activity, an
   assert.equal(backgroundTaskUpdate({ type: "system", subtype: "init" }), null);
   assert.equal(backgroundTaskUpdate({ type: "assistant", subtype: "task_started" }), null);
 });
+
+test("a workflow that finishes before its turn's result still gets the turn Claude Code starts to read it", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra" });
+  try {
+    run.echo(0);
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "system", subtype: "task_notification", task_id: "task-1", status: "completed", summary: "Dynamic workflow \"Count\" completed" });
+    run.child.writeLine(workflowRunning([]));
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "The workflow is running." }] } });
+    run.child.writeLine({ type: "result", subtype: "success", result: "The workflow is running." });
+    await sleep(60);
+    assert.equal(run.finished(), false, "Claude Code starts a turn for the finished workflow");
+    run.child.writeLine({ type: "system", subtype: "init", tools: [...PROVIDER_TOOLS, "Workflow"] });
+    run.child.writeLine({ type: "assistant", message: { content: [{ type: "text", text: "It returned 42." }] } });
+    run.child.writeLine({ type: "result", subtype: "success", result: "It returned 42." });
+    assert.equal(await run.running, "The workflow is running.\n\nIt returned 42.");
+    assert.equal(run.kept(), true);
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test("a run is not called stalled while a workflow runs, however quiet its sub-agents are", { timeout: 3000 }, async () => {
+  const run = await noteRun({ effort: "ultra", stallMs: 60 });
+  try {
+    run.echo(0);
+    run.child.writeLine(workflowRunning(["task-1"]));
+    run.child.writeLine({ type: "result", subtype: "success", result: "Started." });
+    await sleep(250);
+    assert.equal(run.finished(), false, "a quiet workflow is not a stall");
+    run.child.writeLine({ type: "system", subtype: "task_notification", task_id: "task-1", status: "completed", summary: "Done" });
+    run.child.writeLine(workflowRunning([]));
+    run.child.writeLine({ type: "system", subtype: "init", tools: [...PROVIDER_TOOLS, "Workflow"] });
+    run.child.writeLine({ type: "result", subtype: "success", result: "All checked." });
+    assert.equal(await run.running, "Started.\n\nAll checked.");
+  } finally {
+    await run.cleanup();
+  }
+});

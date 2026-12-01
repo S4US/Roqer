@@ -1091,6 +1091,16 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
       let awaitingWorkflow = false;
       /** After the last workflow finished: waiting for the turn Claude Code starts for it. */
       let workflowTurn: ReturnType<typeof setTimeout> | null = null;
+      /**
+       * A workflow ended during the current turn. Claude Code still starts a
+       * turn to read it, even when it finished before this turn's result.
+       */
+      let workflowEndedThisTurn = false;
+      /**
+       * Holds the stall clock while a workflow runs: its sub-agents' replies
+       * do not stream, and one long one on a large model can outlast it.
+       */
+      const workflowHold: { release: (() => void) | null } = { release: null };
       /** What the last turn's result said, for a run that ends between turns. */
       let lastSummary = "";
       let notePoll: ReturnType<typeof setInterval> | null = null;
@@ -1188,6 +1198,14 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
       });
 
       const limitWarnings = new LimitWarnings("Claude", (label, detail) => context.status(label, detail));
+      /** Wait for the turn Claude Code starts for a finished workflow; one that never starts ends the run with what it has. */
+      const awaitWorkflowTurn = () => {
+        if (workflowTurn !== null) return;
+        workflowTurn = setTimeout(() => {
+          workflowTurn = null;
+          finish(prose.text().trim() || lastSummary || "Claude finished the turn.");
+        }, options.noteTurnTimeoutMs ?? NOTE_TURN_TIMEOUT_MS);
+      };
       const onMessage = (message: JsonRecord) => {
         if (settled || context.signal.aborted) return;
         // Any output is progress: with partial messages on, thinking streams
@@ -1213,16 +1231,16 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
           if (task.kind === "started") context.status("Started a workflow", task.description);
           else if (task.kind === "progress" && task.description !== "") context.progress(`Workflow: ${task.description}`);
           else if (task.kind === "ended") {
+            workflowEndedThisTurn = true;
             context.status(task.status === "completed" ? "Workflow finished" : `Workflow ${task.status}`, task.summary);
           } else if (task.kind === "running") {
             backgroundTasks = task.taskIds;
-            if (backgroundTasks.length === 0 && awaitingWorkflow && workflowTurn === null) {
-              // Never started: the run ends with what it has.
-              workflowTurn = setTimeout(() => {
-                workflowTurn = null;
-                finish(prose.text().trim() || lastSummary || "Claude finished the turn.");
-              }, options.noteTurnTimeoutMs ?? NOTE_TURN_TIMEOUT_MS);
+            if (backgroundTasks.length > 0 && workflowHold.release === null) workflowHold.release = watchdog.hold();
+            if (backgroundTasks.length === 0 && workflowHold.release !== null) {
+              workflowHold.release();
+              workflowHold.release = null;
             }
+            if (backgroundTasks.length === 0 && awaitingWorkflow) awaitWorkflowTurn();
           }
           return;
         }
@@ -1253,6 +1271,7 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
             return;
           }
           if (session !== undefined && typeof message.model === "string") session.mainModel = message.model;
+          workflowEndedThisTurn = false;
           if (awaitingWorkflow) {
             // The turn Claude Code started for a finished workflow: its reply is this run's too.
             awaitingWorkflow = false;
@@ -1358,11 +1377,13 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
           deliverNotes();
           lastSummary = summary.trim();
           const ended = () => finish(prose.text().trim() || summary.trim() || "Claude finished the turn.");
-          if (backgroundTasks.length > 0) {
-            // A workflow is still running: Claude Code starts a turn when it
-            // finishes, and the run ends with that turn.
+          if (backgroundTasks.length > 0 || workflowEndedThisTurn) {
+            // A workflow is still running, or ended during this turn: Claude
+            // Code starts a turn to read it, and the run ends with that turn.
             awaitingWorkflow = true;
-            context.progress("Waiting for the workflow", "Claude reads what it found when it finishes.");
+            workflowEndedThisTurn = false;
+            if (backgroundTasks.length > 0) context.progress("Waiting for the workflow", "Claude reads what it found when it finishes.");
+            else awaitWorkflowTurn();
             return;
           }
           if (unread.length === 0) {
@@ -1488,6 +1509,7 @@ function createClaudePlannerWith(options: ClaudePlannerOptions): Planner {
         if (notePoll !== null) clearInterval(notePoll);
         if (noteTurn !== null) clearTimeout(noteTurn);
         if (workflowTurn !== null) clearTimeout(workflowTurn);
+        workflowHold.release?.();
         context.signal.removeEventListener("abort", onAbort);
         watchdog.signal.removeEventListener("abort", onStall);
         watchdog.stop();
