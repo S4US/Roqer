@@ -46,6 +46,12 @@ the saved session under the new settings.
 Each chat keeps its own thinking effort. Choosing one in a chat changes only
 that chat, and a new chat starts with the last effort chosen.
 
+The run menu's settings are kept per chat the same way: the approval mode
+(Ask first, Auto approve, Full auto, Read only), Playtest to check changes,
+and Web search. Turning on Full auto or web search in one chat leaves every
+other chat as it was, and a new chat starts with the last settings chosen.
+A run uses the settings its chat had when it started.
+
 While Claude thinks before its first word, the waiting card shows how long it
 has been thinking and, with Claude Code 2.1.325 or later, a summary of its
 reasoning as it goes: the latest line on the card, and under "Show reasoning"

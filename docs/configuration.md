@@ -334,7 +334,8 @@ Roqer measures, previewing in Studio, and where the files go.
 
 ### Web search
 
-The run menu beside the composer has a Web search switch, off by default.
+The run menu beside the composer has a Web search switch, off by default and
+kept per chat.
 With it on, the model may search the web through its own provider: Claude
 Code's search and page reading, Codex's web search, Antigravity's search tool,
 and the server-side search of a configured endpoint on OpenAI's Responses API
