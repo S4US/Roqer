@@ -120,6 +120,8 @@ test("the gate lets Roqer's tools and the files in its private folders through a
       // A Studio capture agy saved from a tool result, and a picture the user attached.
       call("view_file", { AbsolutePath: path.join(conversationDirectory(home.home), "c", ".system_generated", "steps", "4", "media_0.png") }),
       call("view_file", { AbsolutePath: path.join(attachmentDirectory(home.workspace), "message-1-1.png") }),
+      // The same picture as models on agy 1.5.22 open it.
+      call("read_file", { Path: path.join(attachmentDirectory(home.workspace), "message-1-1.png") }),
     ];
     for (const payload of allowed) {
       const outcome = await runGate(home.home, payload);
@@ -139,6 +141,10 @@ test("the gate lets Roqer's tools and the files in its private folders through a
       call("view_file", { AbsolutePath: `${schemas}-elsewhere${path.sep}x.json` }),
       call("view_file", { AbsolutePath: path.join(home.workspace, ".git", "config") }),
       call("view_file", { AbsolutePath: path.join(attachmentDirectory(home.workspace), "..", "..", "home", ".gemini", "config", "mcp_config.json") }),
+      call("read_file", { Path: path.join(home.home, ".gemini", "config", "mcp_config.json") }),
+      call("read_file", { Path: path.join(home.workspace, ".git", "config") }),
+      // read_file names its file with Path: a view_file argument does not let it through.
+      call("read_file", { AbsolutePath: path.join(attachmentDirectory(home.workspace), "message-1-1.png") }),
       { conversationId: "c" },
     ];
     for (const payload of refused) {

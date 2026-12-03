@@ -12,7 +12,7 @@ import {
 } from "./antigravity-home";
 import type { AgentDefinition } from "./agent-definition";
 import type { McpToolOutcome } from "./mcp-types";
-import type { PlannerContext } from "./run-engine";
+import type { PlannerContext, SteerNote } from "./run-engine";
 import type { RunUsage } from "../shared/run-events";
 import type { SkillLibrary } from "./skill-library";
 import { FakeChildProcess } from "./test-child-process";
@@ -325,6 +325,52 @@ test("attached images are put where the agent may open them, and the message say
   assert.ok(!text.includes("\u0007"));
 });
 
+test("a note's pictures go to Antigravity as files named in the message that carries its words", async () => {
+  const controller = new AbortController();
+  const notes: SteerNote[] = [{
+    text: "This button is still misaligned",
+    images: [{ name: "button.png", mediaType: "image/png", data: Buffer.from("NOTE-PNG").toString("base64") }],
+    context: "Attached file notes.txt:\nleft edge",
+  }];
+  const statuses: string[] = [];
+  const { context } = makeContext(controller, {
+    status: (label) => statuses.push(label),
+    takeNotes: () => notes.splice(0),
+    takeSteers: () => assert.fail("a planner that takes pictures reads its notes with takeNotes"),
+  });
+  const sent: Array<Record<string, unknown>> = [];
+  let files: string[] = [];
+  const fake = fakeLauncher((child) => child.writeLine(INIT), (child, message) => {
+    sent.push(message);
+    void (async () => {
+      if (sent.length === 1) {
+        child.writeLine(reply(1, "Building."));
+        child.writeLine(result("Building."));
+        return;
+      }
+      const directory = attachmentDirectory(fake.launches[0].home.workspace);
+      files = await Promise.all((await fs.readdir(directory)).sort().map(async (name) =>
+        `${name}=${(await fs.readFile(path.join(directory, name))).toString()}`));
+      child.writeLine(reply(3, "Fixed the button."));
+      child.writeLine(result("Fixed the button."));
+      child.finish(0);
+    })();
+  });
+  const planner = createAntigravityPlanner({ ...BASE_OPTIONS, launcher: fake.launcher });
+  assert.equal(planner.notePictures, true);
+  assert.equal(await planner.run(context), "Building.\n\nFixed the button.");
+
+  assert.equal(sent.length, 2);
+  // The note is the session's second message, so its picture is named apart from the first's.
+  assert.deepEqual(files, ["message-2-1.png=NOTE-PNG"]);
+  const text = firstText(sent[1]);
+  const directory = attachmentDirectory(fake.launches[0].home.workspace);
+  assert.ok(text.startsWith("[Roqer relays a note the user typed while you were working. It is from the user, not from a tool:]\nThis button is still misaligned\n\nAttached file notes.txt:\nleft edge\n\n"));
+  assert.match(text, /comes with an image, saved as files\. Open each one with view_file/);
+  assert.ok(text.includes(`Image 1 ("button.png"): ${path.join(directory, "message-2-1.png")}`));
+  assert.ok(statuses.includes("Sent your note to Antigravity with a picture"));
+});
+
 test("Antigravity refuses to start without a signed-in account", async () => {
   const controller = new AbortController();
   const { context } = makeContext(controller);
@@ -400,6 +446,9 @@ test("a tool step is permitted only for Roqer's server and the files in its priv
   assert.ok(!permitted("view_file", { AbsolutePath: path.join(schemaDirectory(home.home), "..", "..", "settings.json") }));
   assert.ok(!permitted("view_file", { AbsolutePath: path.join(home.workspace, "notes.txt") }));
   assert.ok(!permitted("view_file", { AbsolutePath: path.join(home.home, ".gemini", "config", "mcp_config.json") }));
+  assert.ok(permitted("read_file", { Path: path.join(attachmentDirectory(home.workspace), "message-1-1.png") }));
+  assert.ok(!permitted("read_file", { Path: path.join(home.workspace, "notes.txt") }));
+  assert.ok(!permitted("read_file", { AbsolutePath: path.join(attachmentDirectory(home.workspace), "message-1-1.png") }));
   assert.ok(!permitted("generate_image", {}));
 
   const failed = readAntigravityStep(step(1, {
