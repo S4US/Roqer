@@ -1,4 +1,5 @@
-﻿import type { Planner, PlannerContext } from "./run-engine";
+﻿import type { Planner, PlannerContext, SteerNote } from "./run-engine";
+import { noteText, takeNotes, withPictures } from "./steer-notes";
 import type { RunUsage } from "../shared/run-events";
 import type { AgentDefinition } from "./agent-definition";
 import type { ProviderStatus, ReasoningEffort } from "../shared/provider";
@@ -40,6 +41,18 @@ const STEER_POLL_MS = 50;
 
 function steerText(text: string): string {
   return `[Roqer relays a note the user typed while you were working. It is from the user, not from a tool:]\n${text}`;
+}
+
+/**
+ * The turn input that puts notes in front of the model mid-turn: each note's
+ * words, then every picture sent with them, as a message's own pictures
+ * follow its prompt.
+ */
+export function noteInput(notes: readonly SteerNote[]) {
+  return [
+    ...notes.map((note) => ({ type: "text", text: noteText(note, steerText) })),
+    ...notes.flatMap((note) => note.images.map((image) => ({ type: "image", url: `data:${image.mediaType};base64,${image.data}` }))),
+  ];
 }
 
 export type ChatGptPlannerOptions = {
@@ -451,6 +464,8 @@ async function startThread(options: ChatGptPlannerOptions, autoPlaytest: boolean
 export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
   return {
     id: "chatgpt-codex",
+    // A note's pictures reach the model mid-turn as turn input, after its words.
+    notePictures: true,
     async run(context: PlannerContext): Promise<string> {
       const checkCancelled = () => {
         if (context.signal.aborted) throw new Error("Run was cancelled.");
@@ -541,16 +556,12 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
 
       const forwardSteers = async () => {
         if (settled || forwardingSteers || turnId === null) return;
-        const steers = context.takeSteers();
-        if (steers.length === 0) return;
+        const notes = takeNotes(context);
+        if (notes.length === 0) return;
         forwardingSteers = true;
         try {
-          await options.appServer.request("turn/steer", {
-            threadId,
-            expectedTurnId: turnId,
-            input: steers.map((text) => ({ type: "text", text: steerText(text) })),
-          });
-          context.status("Read your note", steers.length === 1 ? steers[0] : `${steers.length} notes reached the model.`);
+          await options.appServer.request("turn/steer", { threadId, expectedTurnId: turnId, input: noteInput(notes) });
+          context.status(`Read your note${withPictures(notes)}`, notes.length === 1 ? notes[0].text : `${notes.length} notes reached the model.`);
         } catch (error) {
           fail(error instanceof Error ? error : new Error("ChatGPT could not receive your note."));
         } finally {

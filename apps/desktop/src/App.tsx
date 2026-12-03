@@ -101,7 +101,7 @@ import type {
 } from "../shared/run-events";
 import { connectedStudios, resolveInstanceId } from "../shared/studio-status";
 import type { StorageStatus } from "../shared/workspace-storage";
-import { providerLabel, type ProviderId } from "../shared/provider";
+import { NOTE_PICTURE_PROVIDERS, providerLabel, type ProviderId } from "../shared/provider";
 
 /**
  * The one dialog that can be open, and what it is about.
@@ -912,7 +912,7 @@ function App() {
       .map((message) => message.attachments ?? []);
   }, [selectedChat, runView?.startedAt]);
   /** Whether a note to the run on screen may carry pictures: only a provider that can show them takes them. */
-  const notesTakePictures = steering && selectedRun !== null && selectedRun.demo === null && selectedRun.contextTarget.provider === "claude";
+  const notesTakePictures = steering && selectedRun !== null && selectedRun.demo === null && NOTE_PICTURE_PROVIDERS.includes(selectedRun.contextTarget.provider);
   /** Whether files can be added now: before a run, or to a note that can carry them. */
   const canAttach = !isRunning || notesTakePictures;
   /**

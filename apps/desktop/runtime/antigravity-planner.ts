@@ -3,13 +3,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import readline from "node:readline";
 
-import type { Planner, PlannerContext } from "./run-engine";
+import type { Planner, PlannerContext, SteerNote } from "./run-engine";
+import { noteText, takeNotes, withPictures } from "./steer-notes";
 import type { RunUsage } from "../shared/run-events";
 import type { AgentDefinition } from "./agent-definition";
 import type { ProviderStatus } from "../shared/provider";
 import type { AntigravityLauncher } from "./antigravity-cli";
 import {
-  ANTIGRAVITY_MCP_SERVER_NAME, attachmentDirectory, createAntigravityHome, isWithin, readableDirectories, type AntigravityHome, ANTIGRAVITY_WEB_SEARCH_TOOLS,
+  ANTIGRAVITY_MCP_SERVER_NAME, antigravityReadPath, attachmentDirectory, createAntigravityHome, isWithin, readableDirectories, type AntigravityHome, ANTIGRAVITY_WEB_SEARCH_TOOLS,
 } from "./antigravity-home";
 import type { SkillLibrary } from "./skill-library";
 import { createSkillToolRunner, type SkillToolRunner } from "./skill-tool";
@@ -168,10 +169,8 @@ export function antigravityToolPermitted(step: AntigravityStep, home: Antigravit
   const parameters = step.toolParameters ?? {};
   if (step.toolName === "call_mcp_tool") return parameters.ServerName === ANTIGRAVITY_MCP_SERVER_NAME;
   if (home.webSearch && isAntigravityWebSearch(step)) return true;
-  if (step.toolName === "view_file" && typeof parameters.AbsolutePath === "string") {
-    const file = parameters.AbsolutePath;
-    return readableDirectories(home).some((directory) => isWithin(file, directory));
-  }
+  const file = antigravityReadPath(step.toolName, parameters);
+  if (file !== null) return readableDirectories(home).some((directory) => isWithin(file, directory));
   return false;
 }
 
@@ -456,6 +455,8 @@ export type AntigravitySessionStore = ProviderSessionStore<AntigravitySession>;
 export function createAntigravityPlanner(options: AntigravityPlannerOptions): Planner {
   return {
     id: "antigravity-cli",
+    // A note's pictures are saved as files and named in the message that carries its words.
+    notePictures: true,
     async run(context: PlannerContext): Promise<string> {
       if (context.signal.aborted) throw new Error("Run was cancelled.");
       context.progress("Connecting to Antigravity", "Using your Antigravity CLI sign-in");
@@ -550,6 +551,25 @@ export function createAntigravityPlanner(options: AntigravityPlannerOptions): Pl
         }
       };
 
+      /**
+       * Write notes to the agent as its next user message. Their pictures are
+       * saved as files first and named at the end, as a message's are: `agy`
+       * reads text only, and opens a picture with `view_file`.
+       */
+      const sendNotes = async (notes: readonly SteerNote[]) => {
+        const current = session;
+        if (current === undefined) return;
+        current.messages += 1;
+        try {
+          const attachments = await writeAttachments(current.home.workspace, notes.flatMap((note) => note.images), current.messages);
+          if (settled) return;
+          const words = notes.map((note) => noteText(note, steerText)).join("\n\n");
+          current.writeUserMessage(attachments === "" ? words : `${words}\n\n${attachments}`);
+        } catch (error) {
+          fail(error instanceof Error ? error : new Error("Antigravity could not receive your note."));
+        }
+      };
+
       const onMessage = (message: JsonRecord) => {
         if (settled || context.signal.aborted) return;
         watchdog.progressed();
@@ -594,13 +614,13 @@ export function createAntigravityPlanner(options: AntigravityPlannerOptions): Pl
         if (denied.length > 0) context.status("Antigravity was refused a built-in tool", denied.join(", "));
         if (!wrote && response !== "") prose.push(response);
 
-        const steers = context.takeSteers();
-        if (steers.length > 0) {
+        const notes = takeNotes(context);
+        if (notes.length > 0) {
           proseStep = null;
           prose.beginSegment();
           turnProseStart = prose.text().length;
-          context.status("Sent your note to Antigravity", steers.length === 1 ? steers[0] : `${steers.length} notes sent.`);
-          session?.writeUserMessage(steers.map(steerText).join("\n\n"));
+          context.status(`Sent your note to Antigravity${withPictures(notes)}`, notes.length === 1 ? notes[0].text : `${notes.length} notes sent.`);
+          void sendNotes(notes);
           return;
         }
         finish(prose.text().trim() || response || "Antigravity finished the turn.");
