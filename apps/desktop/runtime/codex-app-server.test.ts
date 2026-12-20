@@ -294,6 +294,17 @@ test("app-server starts with Codex's own tools turned off in a form every versio
   assert.ok(overrides.every((value) => /^features\.[a-z0-9_]+=false$/.test(value) || value === 'web_search="disabled"'));
 });
 
+test("the image source's app-server leaves only image generation back on", () => {
+  const args = codexAppServerArgs({ imageGeneration: true });
+  const overrides = args.filter((_, index) => args[index - 1] === "-c");
+  assert.equal(overrides.includes("features.image_generation=false"), false);
+  for (const feature of ["shell_tool", "unified_exec", "apps", "plugins", "computer_use", "browser_use", "view_image", "multi_agent"]) {
+    assert.ok(overrides.includes(`features.${feature}=false`), feature);
+  }
+  assert.ok(overrides.includes('web_search="disabled"'));
+  assert.ok(codexAppServerArgs().includes("features.image_generation=false"), "every other app-server keeps it off");
+});
+
 test("app-server runs in Roqer's own Codex home without the bridge credential", () => {
   const environment = codexChildEnvironment(
     { PATH: "/bin", CODEX_HOME: "/home/user/.codex", ROBLOX_STUDIO_AUTH_TOKEN: "secret" },

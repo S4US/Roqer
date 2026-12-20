@@ -91,3 +91,16 @@ test("OpenRouter takes its own address when chosen, needs a key, and a compatibl
   assert.equal(openai.baseUrl, "https://api.openai.com/v1");
   assert.equal(openai.state, "missing");
 }));
+
+test("the ChatGPT plan needs no key and names no model", async () => withStore(async (store) => {
+  const chatgpt = await store.save({ source: "chatgpt", model: "whatever was typed", enabled: true });
+  assert.equal(chatgpt.state, "ready");
+  assert.equal(chatgpt.hasKey, false);
+  assert.equal(chatgpt.model, "chatgpt-image-tool");
+  assert.match(chatgpt.message, /^On: the agent can ask your ChatGPT plan for images through Codex's image tool, after an approval/);
+  assert.match(chatgpt.message, /counts against the plan's image allowance/);
+  assert.equal((await store.ready())?.source, "chatgpt");
+  const back = await store.save({ source: "openai", model: "gpt-image-1" });
+  assert.equal(back.state, "missing", "OpenAI still needs its key");
+  assert.equal(back.model, "gpt-image-1");
+}));
