@@ -693,3 +693,62 @@ test("the model's reasoning shows unless the user turned it off, and a saved cho
   saved.preferences.showReasoning = false;
   assert.equal(normalizeWorkspace(saved).preferences.showReasoning, false);
 });
+
+import { chatRunSettings, setChatRunSettings, setDefaultRunSettings } from "./model";
+
+test("a chat's run settings are its own: Full auto or web search in one chat never reach another", () => {
+  // Two chats in two projects, both from before run settings were kept per chat.
+  let state = createChat(createInitialWorkspace());
+  const firstProject = state.selectedProjectId;
+  const first = state.selectedChatId!;
+  state = createChat(createProject(state, "BID OR BOOM!"));
+  const secondProject = state.selectedProjectId;
+  const second = state.selectedChatId!;
+  const before = chatRunSettings(state, secondProject, second);
+  assert.deepEqual(chatRunSettings(state, firstProject, first), before);
+  assert.equal(before.webSearch, false);
+
+  state = setChatRunSettings(state, firstProject, first, { approvalMode: "Full auto", webSearch: true });
+  assert.deepEqual(chatRunSettings(state, firstProject, first), { ...before, approvalMode: "Full auto", webSearch: true });
+  assert.deepEqual(chatRunSettings(state, secondProject, second), before, "the other chat runs as it did");
+
+  state = setChatRunSettings(state, secondProject, second, { autoPlaytest: !before.autoPlaytest });
+  assert.deepEqual(chatRunSettings(state, secondProject, second), { ...before, autoPlaytest: !before.autoPlaytest });
+  assert.deepEqual(chatRunSettings(state, firstProject, first), { ...before, approvalMode: "Full auto", webSearch: true });
+
+  // The last choices are what a new chat starts with, and starting one moves nobody.
+  state = createChat(state);
+  assert.deepEqual(chatRunSettings(state, state.selectedProjectId, state.selectedChatId), { approvalMode: "Full auto", webSearch: true, autoPlaytest: !before.autoPlaytest });
+  assert.deepEqual(chatRunSettings(state, secondProject, second), { ...before, autoPlaytest: !before.autoPlaytest });
+});
+
+test("changing a default run setting keeps every existing chat on the setting it was using", () => {
+  let state = createChat(createInitialWorkspace());
+  const projectId = state.selectedProjectId;
+  const chatId = state.selectedChatId!;
+  const before = chatRunSettings(state, projectId, chatId);
+  state = setDefaultRunSettings(state, { approvalMode: "Read only" });
+  assert.equal(state.preferences.approvalMode, "Read only");
+  assert.deepEqual(chatRunSettings(state, projectId, chatId), before);
+  // No change, no rewrite.
+  assert.equal(setDefaultRunSettings(state, { approvalMode: "Read only" }), state);
+  // With no chat open only the defaults move.
+  const draft = setChatRunSettings(state, projectId, null, { webSearch: true });
+  assert.equal(draft.preferences.webSearch, true);
+  assert.equal(chatRunSettings(draft, projectId, chatId).webSearch, false);
+});
+
+test("a chat's run settings survive being written to disk and read back, and junk is dropped", () => {
+  const base = createChat(createInitialWorkspace());
+  const projectId = base.selectedProjectId;
+  const chatId = base.selectedChatId!;
+  const saved = JSON.parse(JSON.stringify(setChatRunSettings(base, projectId, chatId, { approvalMode: "Ask first", webSearch: true })));
+  const restored = normalizeWorkspace(saved);
+  assert.equal(chatRunSettings(restored, projectId, chatId).approvalMode, "Ask first");
+  assert.equal(chatRunSettings(restored, projectId, chatId).webSearch, true);
+
+  saved.projects[0].chats[0].runSettings = { approvalMode: "Sometimes", autoPlaytest: "yes", webSearch: 1 };
+  const junk = normalizeWorkspace(saved);
+  assert.equal(junk.projects[0].chats[0].runSettings, undefined, "nothing valid, nothing kept");
+  assert.deepEqual(chatRunSettings(junk, projectId, chatId), chatRunSettings(junk, projectId, null));
+});

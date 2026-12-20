@@ -18,7 +18,8 @@ import {
   appendMessage, createChat, createId, createInitialWorkspace, createProject, undeliverNotes, withMessageSelection,
   deleteChat, deleteProject, modelPreference, normalizeWorkspace, renameChat,
   renameProject, projectInstructions, selectedModelId, setProjectInstructions, setChatCompaction, setChatStudioInstance, chatStudioTarget, chatsByActivity, withdrawMessage,
-  chatReasoningEffort, setChatReasoningEffort, setDefaultReasoningEffort, chatModel, setChatModel, setChatUnread,
+  chatReasoningEffort, setChatReasoningEffort, setDefaultReasoningEffort,
+  chatRunSettings, setChatRunSettings, type ChatRunSettings, chatModel, setChatModel, setChatUnread,
   rewindableMessage, rewindChat,
   type AssetAttachment, type ChatMessage, type WorkspaceState,
 } from "./model";
@@ -1037,9 +1038,9 @@ function App() {
       startId: createId("start"),
       attachmentIds: attachments.map((attachment) => attachment.id),
       includeSelection: selectionChip !== null,
-      approvalMode: next.preferences.approvalMode,
-      autoPlaytest: next.preferences.autoPlaytest,
-      webSearch: next.preferences.webSearch,
+      // This chat's own settings, so Full auto or web search chosen in
+      // another chat never reaches it.
+      ...chatRunSettings(next, projectId, chatId),
       ...(() => {
         const instructions = projectInstructions(next, projectId);
         return instructions === undefined ? {} : { projectInstructions: instructions };
@@ -1398,6 +1399,11 @@ function App() {
     setWorkspace((current) => ({ ...current, preferences: { ...current.preferences, ...changes } }));
   };
 
+  /** Change the open chat's run settings, and the defaults a new chat starts with. */
+  const updateRunSettings = (changes: Partial<ChatRunSettings>) => {
+    setWorkspace((current) => setChatRunSettings(current, current.selectedProjectId, current.selectedChatId, changes));
+  };
+
   const dismissCommunityInvite = () => {
     updatePreferences({ communityInviteDismissed: true });
     setCommunityIconArrived(true);
@@ -1734,7 +1740,8 @@ function App() {
   }, [newChat, showSettings, dialog, trimmingClip, hydrated, searching]);
 
   const theme = workspace.preferences.theme;
-  const approvalMode = workspace.preferences.approvalMode;
+  const runSettings = chatRunSettings(workspace, workspace.selectedProjectId, workspace.selectedChatId);
+  const approvalMode = runSettings.approvalMode;
   /**
    * The decision the run is blocked on, docked above the composer rather than
    * left in the transcript. A run keeps appending activity while it waits, so a
@@ -1778,7 +1785,7 @@ function App() {
   const thinking = runView !== null && runView.outcome === null
     ? providerIsThinking(runView, toolWorking)
     : runView === null && runStarting;
-  const autoPlaytest = workspace.preferences.autoPlaytest;
+  const autoPlaytest = runSettings.autoPlaytest;
   const card = providerCard(provider, providerStatus, hasDesktopRuntime());
   const invite = hydrated ? communityInvite(COMMUNITY_INVITE_URL, workspace.preferences.communityInviteDismissed, workspace.projects) : "none";
   const imagesReachModel = hasDesktopRuntime();
@@ -2302,10 +2309,10 @@ function App() {
                 approvalMode={approvalMode}
                 autoPlaytest={autoPlaytest}
                 disabled={isRunning}
-                onApprovalMode={(mode) => updatePreferences({ approvalMode: mode })}
-                onAutoPlaytest={(on) => updatePreferences({ autoPlaytest: on })}
-                webSearch={workspace.preferences.webSearch}
-                onWebSearch={(on) => updatePreferences({ webSearch: on })}
+                onApprovalMode={(mode) => updateRunSettings({ approvalMode: mode })}
+                onAutoPlaytest={(on) => updateRunSettings({ autoPlaytest: on })}
+                webSearch={runSettings.webSearch}
+                onWebSearch={(on) => updateRunSettings({ webSearch: on })}
               />
               <div className="toolbar-spacer" />
               <ContextMeter
