@@ -80,7 +80,7 @@ async function picturesIn(folder: string): Promise<Array<{ file: string; modifie
     if (!PICTURE_FILE.test(entry)) continue;
     const file = path.join(folder, entry);
     try {
-      const details = await fs.stat(file);
+      const details = await fs.lstat(file);
       if (details.isFile()) found.push({ file, modified: details.mtimeMs });
     } catch {
       // Gone between the listing and the look.

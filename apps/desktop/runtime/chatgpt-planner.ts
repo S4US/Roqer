@@ -697,6 +697,8 @@ export function createChatGptPlanner(options: ChatGptPlannerOptions): Planner {
         }
         if (settled) return;
         watchdog.progressed();
+        const searched = context.webSearch ? codexWebSearch(notification) : null;
+        if (searched !== null) context.status("Searched the web", searched);
         const builtIn = disallowedCodexItem(notification, { webSearch: context.webSearch, subAgents: true });
         if (builtIn !== null) {
           stopBuiltIn(builtIn);

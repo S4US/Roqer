@@ -38,7 +38,7 @@ const KEY_HINTS: Record<ImageSourceKind, string> = {
 /** Moving between sources: each takes its own address and model unless the user typed one for it. */
 function switchSource(draft: Draft, source: ImageSourceKind): Draft {
   const previousDefault = defaultImageModel(draft.source);
-  const model = draft.model.trim() === "" || draft.model === previousDefault ? defaultImageModel(source) ?? draft.model : draft.model;
+  const model = draft.model.trim() === "" || draft.model === previousDefault ? defaultImageModel(source) ?? "" : draft.model;
   return { ...draft, source, baseUrl: defaultImageBaseUrl(source) ?? draft.baseUrl, model };
 }
 
@@ -124,7 +124,7 @@ export function ImageSettings() {
         </label>}
       </div>
       {draft.source === "antigravity" && <p className="custom-hint">Pictures come from the Google account connected under Models, through Antigravity's own image tool, with no API key. Each one counts against your Google plan. Antigravity runs for the call with its other tools off. Its pictures are opaque: light on black, decals and tiles work, transparent particles and icons do not. Google has not said clearly whether its consumer plans allow another app to drive Antigravity this way.</p>}
-      {draft.source === "chatgpt" && <p className="custom-hint">Pictures come from the ChatGPT account connected under Models, through Codex's own image tool, with no API key. Each one counts against your plan's image allowance, as a picture made in ChatGPT does. Codex runs for the call with its other tools off. Pictures come back as transparent PNGs, scaled to the size the agent asked for.</p>}
+      {draft.source === "chatgpt" && <p className="custom-hint">Pictures come from the ChatGPT account connected under Models, through Codex's own image tool, with no API key. Each one counts against your plan's image allowance, as a picture made in ChatGPT does. Codex runs for the call with its other tools off. Pictures come back as PNGs, keeping transparency, scaled to the size the agent asked for.</p>}
       {compatible && <label className="custom-field"><span>Address (the /v1 base, with /images/generations under it)</span>
         <input value={draft.baseUrl} spellCheck={false} placeholder="http://localhost:8000/v1" onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })} />
       </label>}
