@@ -53,6 +53,21 @@ export const GATE_REFUSAL_PREFIX = "Roqer allows only its own tools here";
 export const ANTIGRAVITY_WEB_SEARCH_TOOLS: readonly string[] = ["search_web", "google_web_search"];
 
 /**
+ * The tools `agy` reads a file with, each with the argument that names the
+ * file. Models on `agy` 1.5.22 call `read_file` with `Path`, though `agy`
+ * still lists `view_file`; earlier ones called `view_file` with `AbsolutePath`.
+ * Both are allowed only inside the private directories.
+ */
+export const ANTIGRAVITY_READ_TOOLS: Readonly<Record<string, string>> = { view_file: "AbsolutePath", read_file: "Path" };
+
+/** The file a call to one of `agy`'s reading tools names, or null for any other call. */
+export function antigravityReadPath(toolName: string | undefined, args: Readonly<Record<string, unknown>>): string | null {
+  if (toolName === undefined || !Object.prototype.hasOwnProperty.call(ANTIGRAVITY_READ_TOOLS, toolName)) return null;
+  const file = args[ANTIGRAVITY_READ_TOOLS[toolName]];
+  return typeof file === "string" ? file : null;
+}
+
+/**
  * Permission rules for every Roqer-owned home. Deny beats allow in `agy`, so
  * nothing here may deny what `allow` grants. Reads are left at the default:
  * `agy` reads the schemas of an MCP server's tools from a file in the home
@@ -119,6 +134,7 @@ export const GATE_SCRIPT = `"use strict";
 const fs = require("fs");
 const path = require("path");
 const PREFIX = ${JSON.stringify(GATE_REFUSAL_PREFIX)};
+const READ_TOOLS = ${JSON.stringify(ANTIGRAVITY_READ_TOOLS)};
 function refuse(reason) {
   process.stdout.write(JSON.stringify({ decision: "deny", reason: PREFIX + ": " + reason }));
 }
@@ -137,8 +153,8 @@ try {
   const args = call && call.args && typeof call.args === "object" ? call.args : {};
   if (name === "call_mcp_tool" && args.ServerName === config.server) {
     // Roqer's own tool: allowed, and Roqer applies its approvals itself.
-  } else if (name === "view_file" && typeof args.AbsolutePath === "string" &&
-    config.readable.some((directory) => within(args.AbsolutePath, directory))) {
+  } else if (Object.prototype.hasOwnProperty.call(READ_TOOLS, name) && typeof args[READ_TOOLS[name]] === "string" &&
+    config.readable.some((directory) => within(args[READ_TOOLS[name]], directory))) {
     // A tool schema, a saved tool image, or a picture the user attached.
   } else if (Array.isArray(config.webSearchTools) && config.webSearchTools.includes(name)) {
     // Web search, which the user turned on for this chat; Roqer shows each one.

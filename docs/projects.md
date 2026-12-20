@@ -63,8 +63,11 @@ Claude Code mid-turn does. It does not wait for the turn to end.
 
 A note can carry pictures: paste, drop or attach them while the run works, and
 they reach Claude in the same message as the note's words. Pictures sent with
-nothing written are a note of their own. Only Claude runs take pictures in a
-note; with another provider, send them with your next message.
+nothing written are a note of their own. ChatGPT and Antigravity runs take
+them too: ChatGPT is given them with the note's words at its next step, and
+Antigravity, which reads text only, gets them saved as files it opens, named
+in the message that carries the note. A run on a custom endpoint takes words
+only; send pictures to it with your next message.
 
 Under the run, each note shows where it is:
 

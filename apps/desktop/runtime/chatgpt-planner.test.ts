@@ -6,12 +6,12 @@ import test from "node:test";
 
 import { CodexAppServerClient, type AppServerNotification, type AppServerRequest, type AppServerRequestHandler } from "./codex-app-server";
 import {
-  codexContextUsage, codexRunUsage, codexStreamedOutput, codexUsageTotals, createChatGptPlanner,
+  codexContextUsage, codexRunUsage, codexStreamedOutput, codexUsageTotals, createChatGptPlanner, noteInput,
   type ChatGptAppServer, type CodexThread, type CodexThreadStore,
 } from "./chatgpt-planner";
 import { ProviderSessionStore } from "./provider-sessions";
 import type { AgentDefinition } from "./agent-definition";
-import type { PlannerContext } from "./run-engine";
+import type { PlannerContext, SteerNote } from "./run-engine";
 import type { RunUsage } from "../shared/run-events";
 import type { RunTask } from "../shared/tasks";
 import type { SkillLibrary } from "./skill-library";
@@ -404,7 +404,7 @@ function lifecycleRun(
   signal = new AbortController().signal,
   overrides: {
     stallMs?: number; askUser?: PlannerContext["askUser"]; status?: PlannerContext["status"]; call?: PlannerContext["call"];
-    skillLibrary?: SkillLibrary; imageGeneration?: boolean;
+    skillLibrary?: SkillLibrary; imageGeneration?: boolean; takeNotes?: PlannerContext["takeNotes"];
   } = {},
 ) {
   const context: PlannerContext = {
@@ -413,6 +413,7 @@ function lifecycleRun(
     progress: () => undefined, outputTokens: () => undefined, contextUsage: () => undefined, runUsage: () => undefined, status: overrides.status ?? (() => undefined), say: () => undefined,
     recordChange: () => undefined, recordEvidence: () => undefined, setTasks: () => undefined,
     tasks: () => [], changes: () => [], evidence: () => [], decisions: () => [], takeSteers: () => [],
+    ...(overrides.takeNotes === undefined ? {} : { takeNotes: overrides.takeNotes }),
     askUser: overrides.askUser ?? (async (_question, options) => options[0]),
     checkCompletion: () => ({ verified: true, issues: [] }),
     call: overrides.call ?? (async () => ({ ok: true, data: {}, text: "", httpStatus: 200, durationMs: 1 })),
@@ -423,6 +424,56 @@ function lifecycleRun(
     ...(overrides.imageGeneration === undefined ? {} : { imageGeneration: overrides.imageGeneration }),
   }).run(context);
 }
+
+test("a note's pictures reach ChatGPT mid-turn after its words, in the same steer", async () => {
+  const appServer = new ManualAppServer();
+  const notes: SteerNote[] = [{
+    text: "This button is still misaligned",
+    images: [{ name: "button.png", mediaType: "image/png", data: Buffer.from("NOTE-PNG").toString("base64") }],
+    context: "Attached file notes.txt:\nleft edge",
+  }];
+  const statuses: Array<{ label: string; detail?: string }> = [];
+  const run = lifecycleRun(appServer, undefined, {
+    takeNotes: () => notes.splice(0),
+    status: (label, detail) => statuses.push({ label, detail }),
+  });
+  await appServer.turnStarted.promise;
+  appServer.turnResponse.resolve({ turn: { id: "turn-1" } });
+  for (let wait = 0; wait < 100 && !appServer.requests.some((request) => request.method === "turn/steer"); wait += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(appServer.requests.find((request) => request.method === "turn/steer")?.params, {
+    threadId: "thread-1",
+    expectedTurnId: "turn-1",
+    input: [
+      {
+        type: "text",
+        text: "[Roqer relays a note the user typed while you were working. It is from the user, not from a tool:]\n"
+          + "This button is still misaligned\n\nAttached file notes.txt:\nleft edge",
+      },
+      { type: "image", url: `data:image/png;base64,${Buffer.from("NOTE-PNG").toString("base64")}` },
+    ],
+  });
+  assert.deepEqual(statuses, [{ label: "Read your note with a picture", detail: "This button is still misaligned" }]);
+  appServer.notificationListener?.({
+    method: "turn/completed", params: { threadId: "thread-1", turn: { id: "turn-1", status: "completed" } },
+  });
+  assert.equal(await run, "ChatGPT turn completed.");
+});
+
+test("ChatGPT takes pictures in a note, and several notes' words come before all their pictures", () => {
+  assert.equal(createChatGptPlanner({
+    appServer: new FakeAppServer(), cwd: "C:\\workbench", model: "gpt-test", effort: "medium", agent: AGENT, skillLibrary: SKILLS,
+  }).notePictures, true);
+  const picture = (data: string) => ({ name: `${data}.png`, mediaType: "image/png", data });
+  const items = noteInput([
+    { text: "first", images: [picture("AAA")] },
+    { text: "second", images: [picture("BBB"), picture("CCC")] },
+  ]) as Array<{ type: string; text?: string; url?: string }>;
+  assert.deepEqual(items.map((item) => item.type === "text" ? `text:${item.text!.split("\n").at(-1)}` : `image:${item.url}`), [
+    "text:first", "text:second", "image:data:image/png;base64,AAA", "image:data:image/png;base64,BBB", "image:data:image/png;base64,CCC",
+  ]);
+});
 
 test("ChatGPT is given the image tool only while an image source is on, and a call is one engine operation", async () => {
   const appServer = new ManualAppServer();

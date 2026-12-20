@@ -15,6 +15,12 @@ export type ProviderId = "chatgpt" | "claude" | "antigravity" | "custom";
 /** Every provider this build knows how to drive. */
 export const PROVIDER_IDS: readonly ProviderId[] = ["chatgpt", "claude", "antigravity", "custom"];
 
+/**
+ * Providers whose runs take pictures in a note sent while they work. Their
+ * planners declare `notePictures`; a custom endpoint's model may read text only.
+ */
+export const NOTE_PICTURE_PROVIDERS: readonly ProviderId[] = ["chatgpt", "claude", "antigravity"];
+
 /** Providers this build offers. */
 export const ENABLED_PROVIDER_IDS: readonly ProviderId[] = PROVIDER_IDS;
 
