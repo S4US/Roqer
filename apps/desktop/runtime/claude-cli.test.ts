@@ -456,9 +456,11 @@ test("Claude Code starts without the bridge secret and never moves a Roqer tool 
 });
 
 test("Claude Code starts without API credentials, so the subscription login is the one it uses", () => {
-  const environment = claudeChildEnvironment({ PATH: "C:\\bin", ANTHROPIC_API_KEY: "sk-ant-key", ANTHROPIC_AUTH_TOKEN: "token" });
+  const environment = claudeChildEnvironment({ PATH: "C:\\bin", ANTHROPIC_API_KEY: "sk-ant-key", ANTHROPIC_AUTH_TOKEN: "token", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-token" });
   assert.equal(environment.ANTHROPIC_API_KEY, undefined);
   assert.equal(environment.ANTHROPIC_AUTH_TOKEN, undefined);
+  // A `claude setup-token` token makes `auth status` report `oauth_token`, which Roqer shows as not connected.
+  assert.equal(environment.CLAUDE_CODE_OAUTH_TOKEN, undefined);
   assert.equal(environment.PATH, "C:\\bin");
 });
 

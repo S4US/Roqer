@@ -88,7 +88,9 @@ run can be active across the app at a time, against one Studio place.
 Claude Code is started without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`,
 even when they are set in your environment. Claude Code prefers those to the
 subscription sign-in, so with one set a run would bill that key instead of your
-plan. A Claude chat keeps its Claude Code conversation between runs; see
+plan. `CLAUDE_CODE_OAUTH_TOKEN` (made by `claude setup-token`) is left out too,
+so Roqer uses the login Claude Code stored and Settings shows it as connected;
+Connect signs in once if there is none. A Claude chat keeps its Claude Code conversation between runs; see
 [Long Claude chats](projects.md) for what is kept and where.
 
 **Use your Studio selection** in Settings → Roblox is off by default. Turn it
