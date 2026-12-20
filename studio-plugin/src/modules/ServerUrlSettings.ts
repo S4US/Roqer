@@ -63,15 +63,13 @@ function settingKey(instanceId: string): string {
 
 
 /**
- * A remembered `http://localhost:<port>` becomes `http://127.0.0.1:<port>`.
+ * A remembered `http://127.0.0.1:<port>` becomes `http://localhost:<port>`.
  *
- * Every install that ever connected remembered the old default, so changing
- * the default alone would have left existing users on the spelling that hangs
- * on some machines. Only the bare loopback host is rewritten: an address a
- * person typed for a bridge somewhere else is theirs.
+ * Only the bare IPv4 loopback host is rewritten; an address a person typed
+ * for a bridge somewhere else is theirs.
  */
-function preferLoopbackAddress(serverUrl: string): string {
-	const [port] = serverUrl.match("^http://localhost:(%d+)$");
+function preferLocalhostAddress(serverUrl: string): string {
+	const [port] = serverUrl.match("^http://127%.0%.0%.1:(%d+)$");
 	return port === undefined ? serverUrl : `http://${State.DEFAULT_HOST}:${port}`;
 }
 
@@ -81,7 +79,7 @@ function readSettingString(key: string): string | undefined {
 	if (!ok || !typeIs(value, "string")) return undefined;
 
 	const normalized = normalizeServerUrl(value as string);
-	return normalized !== "" ? preferLoopbackAddress(normalized) : undefined;
+	return normalized !== "" ? preferLocalhostAddress(normalized) : undefined;
 }
 
 function writeSettingString(key: string, serverUrl: string): void {
