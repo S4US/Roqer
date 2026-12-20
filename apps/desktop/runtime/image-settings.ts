@@ -4,7 +4,7 @@ import path from "node:path";
 
 import {
   DEFAULT_IMAGE_BASE_URL, DEFAULT_IMAGE_MODEL, isImageQuality, isImageSourceKind, MAX_IMAGE_KEY_CHARACTERS, MAX_IMAGE_MODEL_CHARS,
-  type ImageQuality, type ImageSettingsSave, type ImageSettingsView, type ImageSourceKind, defaultImageBaseUrl, defaultImageModel, imageSourceIsSubscription,
+  type ImageQuality, type ImageSettingsSave, type ImageSettingsView, type ImageSourceKind, defaultImageBaseUrl, defaultImageModel, imageSourceIsSubscription, imageSourceTool,
   imageSourceLabel, imageSourceNeedsKey,
 } from "../shared/image-generation";
 import type { SecretProtector } from "./secret-protector";
@@ -95,7 +95,7 @@ function view(file: StoredFile, damagedNotice?: string): ImageSettingsView {
   const state = needsKey ? "missing" : file.enabled ? "ready" : "off";
   const where = file.source === "openai-compatible" ? `the server at ${file.baseUrl}` : imageSourceLabel(file.source);
   // The ChatGPT plan has no model to name: its image tool draws every picture.
-  const what = imageSourceIsSubscription(file.source) ? `${where} for images through Codex's image tool` : `${where} for images with ${file.model}`;
+  const what = imageSourceIsSubscription(file.source) ? `${where} for images through ${imageSourceTool(file.source)}` : `${where} for images with ${file.model}`;
   const message = state === "missing"
     ? `${imageSourceLabel(file.source)} needs an API key${file.source === "openai" ? " with image access" : ""}; save one to turn the tool on.`
     : state === "ready"
