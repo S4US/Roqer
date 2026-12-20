@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Search, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import type { ApprovalMode } from "../shared/policy";
 import {
@@ -28,9 +28,25 @@ export function takesEffort(model: ProviderModel | null): boolean {
   return efforts.length > 1 || (efforts.length === 1 && efforts[0].reasoningEffort !== "none");
 }
 
+const COMPACT_EFFORT_LABELS: Readonly<Record<ReasoningEffort, string>> = {
+  none: "None",
+  minimal: "Min",
+  low: "Low",
+  medium: "Med",
+  high: "High",
+  xhigh: "Extra",
+  max: "Max",
+  ultra: "Ultra",
+};
+
 export function effortLabel(effort: ReasoningEffort): string {
   if (effort === "xhigh") return "Extra high";
   return `${effort[0].toUpperCase()}${effort.slice(1)}`;
+}
+
+/** Short label for the ticks beneath the slider when many levels share one row. */
+export function effortStopLabel(effort: ReasoningEffort, count: number): string {
+  return count >= 4 ? COMPACT_EFFORT_LABELS[effort] : effortLabel(effort);
 }
 
 export function effortSliderPosition(
@@ -39,6 +55,12 @@ export function effortSliderPosition(
 ): number {
   const index = efforts.findIndex((entry) => entry.reasoningEffort === effort);
   return index < 0 ? 0 : index;
+}
+
+export function effortSliderRatio(position: number, count: number): number {
+  if (count <= 1) return 0;
+  const clamped = Math.min(Math.max(position, 0), count - 1);
+  return clamped / (count - 1);
 }
 
 export function effortAtSliderPosition(
@@ -261,33 +283,131 @@ export function ModelMenu({ provider, status, catalog, selectedModel, effort, di
         </div>)}
         {visible.length === 0 && <p className="model-menu-empty">No model matches “{query.trim()}”.</p>}
       </div>
-      {showEffort && <div className="model-menu-effort">
-        <div className="model-menu-effort-heading">
-          <label htmlFor="model-menu-effort-slider">Reasoning effort</label>
-          <output htmlFor="model-menu-effort-slider">{effortLabel(effort)}</output>
+      {showEffort && <EffortSlider
+        sliderRef={effortRef}
+        modelName={chosenModel.displayName}
+        efforts={efforts}
+        effort={effort}
+        onEffort={onEffort}
+        onConfirm={close}
+      />}
+      <button type="button" className="composer-menu-footer" data-menu-option onClick={() => { close(); onManage(); }}>Manage models…</button>
+    </MenuBody>}
+  </ComposerMenu>;
+}
+
+/**
+ * Stepped slider for the chosen model's reasoning efforts. Uses a native range
+ * input over a custom visual track so keyboard arrows, Home/End, dragging, and
+ * screen-reader announcements work natively while every stop stays visible and
+ * directly clickable.
+ */
+function EffortSlider({ sliderRef, modelName, efforts, effort, onEffort, onConfirm }: {
+  sliderRef: { current: HTMLInputElement | null };
+  modelName: string;
+  efforts: readonly ProviderModel["supportedReasoningEfforts"][number][];
+  effort: ReasoningEffort;
+  onEffort: (effort: ReasoningEffort) => void;
+  onConfirm: () => void;
+}) {
+  const sliderId = useId();
+  const descriptionId = useId();
+  const [dragging, setDragging] = useState(false);
+  const position = effortSliderPosition(efforts, effort);
+  const activeEntry = efforts[position];
+  const activeEffort = activeEntry?.reasoningEffort ?? effort;
+  const activeLabel = effortLabel(activeEffort);
+  const activeDescription = activeEntry?.description;
+  const hasDescriptions = efforts.some((entry) => Boolean(entry.description));
+  const count = efforts.length;
+  const ratio = effortSliderRatio(position, count);
+
+  const sliderStyle = { "--effort-ratio": String(ratio) } as CSSProperties;
+
+  return <div className="model-menu-effort">
+    <div className="model-menu-effort-heading">
+      <div className="model-menu-effort-label-group">
+        {count > 1
+          ? <label htmlFor={sliderId}>Thinking effort</label>
+          : <span>Thinking effort</span>}
+        <span className="model-menu-effort-model" title={modelName}>{modelName}</span>
+      </div>
+      <output
+        className={`model-menu-effort-value${count < 2 ? " fixed" : ""}`}
+        htmlFor={count > 1 ? sliderId : undefined}
+      >{activeLabel}</output>
+    </div>
+
+    {count > 1 && <div className="effort-slider" data-dragging={dragging || undefined} style={sliderStyle}>
+      <div className="effort-slider-track">
+        <div className="effort-slider-rail" aria-hidden="true">
+          <div className="effort-slider-fill" />
+          <div className="effort-slider-dots">
+            {efforts.map((entry, index) => <span
+              key={entry.reasoningEffort}
+              className="effort-slider-dot"
+              data-filled={index < position || undefined}
+              data-active={index === position || undefined}
+              style={{ "--dot-ratio": String(effortSliderRatio(index, count)) } as CSSProperties}
+            />)}
+          </div>
         </div>
         <input
-          ref={effortRef}
-          id="model-menu-effort-slider"
-          className="model-menu-effort-slider"
+          ref={sliderRef}
+          id={sliderId}
+          className="effort-slider-input"
           type="range"
           min={0}
-          max={efforts.length - 1}
+          max={count - 1}
           step={1}
-          value={effortSliderPosition(efforts, effort)}
-          aria-label={`Reasoning effort for ${chosenModel.displayName}`}
-          aria-valuetext={effortLabel(effort)}
-          title={efforts.find((entry) => entry.reasoningEffort === effort)?.description}
-          disabled={efforts.length < 2}
+          value={position}
+          aria-label={`Thinking effort for ${modelName}`}
+          aria-valuetext={activeDescription ? `${activeLabel}. ${activeDescription}` : activeLabel}
+          aria-describedby={activeDescription ? descriptionId : undefined}
+          onPointerDown={() => setDragging(true)}
+          onPointerUp={() => setDragging(false)}
+          onPointerCancel={() => setDragging(false)}
+          onBlur={() => setDragging(false)}
+          onKeyDown={(event) => {
+            // Keep arrow keys on the slider instead of letting ComposerMenu move focus to model rows.
+            if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.stopPropagation();
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              onConfirm();
+            }
+          }}
           onChange={(event) => {
             const nextEffort = effortAtSliderPosition(efforts, Number(event.currentTarget.value));
             if (nextEffort !== undefined) onEffort(nextEffort);
           }}
         />
-      </div>}
-      <button type="button" className="composer-menu-footer" data-menu-option onClick={() => { close(); onManage(); }}>Manage models…</button>
-    </MenuBody>}
-  </ComposerMenu>;
+        <span className="effort-slider-thumb" aria-hidden="true" />
+      </div>
+
+      <div className="effort-slider-stops" aria-hidden="true">
+        {efforts.map((entry, index) => {
+          const edge = index === 0 ? "start" : index === count - 1 ? "end" : "mid";
+          return <button
+            key={entry.reasoningEffort}
+            type="button"
+            tabIndex={-1}
+            className={`effort-slider-stop ${edge}`}
+            data-active={index === position || undefined}
+            title={entry.description ?? effortLabel(entry.reasoningEffort)}
+            style={edge === "mid" ? ({ "--dot-ratio": String(effortSliderRatio(index, count)) } as CSSProperties) : undefined}
+            onClick={() => {
+              onEffort(entry.reasoningEffort);
+              sliderRef.current?.focus();
+            }}
+          >{effortStopLabel(entry.reasoningEffort, count)}</button>;
+        })}
+      </div>
+    </div>}
+
+    {hasDescriptions && <p id={descriptionId} className="model-menu-effort-note">{activeDescription ?? "\u00a0"}</p>}
+  </div>;
 }
 
 /** Runs `onOpen` when the panel mounts, and `onClose` when it goes. */
