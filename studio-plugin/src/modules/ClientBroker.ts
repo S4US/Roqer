@@ -33,9 +33,8 @@ const StudioTestService = game.GetService("StudioTestService") as StudioTestServ
 // in ReplicatedStorage; each player gets a logical proxy registration on the
 // MCP side, multiplexed over the play-server peer's physical event stream.
 
-// The address the edit panel defaults to: `localhost` can hang where the
-// bridge listens on IPv4 loopback only (see State.DEFAULT_HOST), and this is
-// what a play server falls back to when it finds no remembered address.
+// The address the edit panel defaults to, and what a play server falls back
+// to when it finds no remembered address.
 const DEFAULT_MCP_URL = State.defaultServerUrl(State.BASE_PORT);
 let mcpUrl = DEFAULT_MCP_URL;
 const BROKER_NAME = "__MCPClientBroker";

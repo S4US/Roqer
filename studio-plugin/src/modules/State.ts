@@ -3,11 +3,7 @@ import { Connection } from "../types";
 const CURRENT_VERSION = "__VERSION__";
 const PLUGIN_VARIANT = "__PLUGIN_VARIANT__";
 const BASE_PORT = 58741;
-// The literal address the bridge binds, not `localhost`. The bridge listens on
-// IPv4 loopback only, and `localhost` resolves to `::1` first on Windows; the
-// fallback is instant on most machines and a hang on the ones whose firewall
-// drops rather than refuses, which reads as a plugin that times out at random.
-const DEFAULT_HOST = "127.0.0.1";
+const DEFAULT_HOST = "localhost";
 
 function defaultServerUrl(port: number): string {
 	return `http://${DEFAULT_HOST}:${port}`;
