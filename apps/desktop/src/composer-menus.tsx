@@ -33,6 +33,22 @@ export function effortLabel(effort: ReasoningEffort): string {
   return `${effort[0].toUpperCase()}${effort.slice(1)}`;
 }
 
+export function effortSliderPosition(
+  efforts: readonly ProviderModel["supportedReasoningEfforts"][number][],
+  effort: ReasoningEffort,
+): number {
+  const index = efforts.findIndex((entry) => entry.reasoningEffort === effort);
+  return index < 0 ? 0 : index;
+}
+
+export function effortAtSliderPosition(
+  efforts: readonly ProviderModel["supportedReasoningEfforts"][number][],
+  position: number,
+): ReasoningEffort | undefined {
+  if (!Number.isInteger(position) || position < 0 || position >= efforts.length) return undefined;
+  return efforts[position]?.reasoningEffort;
+}
+
 /**
  * A trigger and the panel it opens above the composer. Closes on Escape and on
  * a click elsewhere. `chevron` is for a trigger that opens a choice; one that
@@ -136,7 +152,7 @@ export function ModelMenu({ provider, status, catalog, selectedModel, effort, di
   // another provider switches provider, and that provider's catalog is read
   // again before the app's own selection shows it.
   const [picked, setPicked] = useState<{ provider: ProviderId; model: ProviderModel } | null>(null);
-  const effortRef = useRef<HTMLDivElement>(null);
+  const effortRef = useRef<HTMLInputElement>(null);
   const chosenModel = selectedModel ?? (picked?.provider === provider ? picked.model : null);
 
   const loadOthers = useCallback(() => {
@@ -202,7 +218,7 @@ export function ModelMenu({ provider, status, catalog, selectedModel, effort, di
   useEffect(() => {
     if (picked === null) return;
     const frame = window.requestAnimationFrame(() => {
-      effortRef.current?.querySelector<HTMLElement>("[aria-checked='true']")?.focus();
+      effortRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [picked]);
@@ -235,8 +251,7 @@ export function ModelMenu({ provider, status, catalog, selectedModel, effort, di
               title={model.description}
               onClick={() => {
                 onPick(group.provider, model);
-                // A model with a thinking effort to choose keeps the menu open
-                // on that choice; picking the effort then closes it.
+                // Keep the menu open on the effort slider after a model pick.
                 if (takesEffort(model)) setPicked({ provider: group.provider, model });
                 else close();
               }}
@@ -247,17 +262,28 @@ export function ModelMenu({ provider, status, catalog, selectedModel, effort, di
         {visible.length === 0 && <p className="model-menu-empty">No model matches “{query.trim()}”.</p>}
       </div>
       {showEffort && <div className="model-menu-effort">
-        <span id="model-menu-effort-label">Thinking effort for {chosenModel.displayName}</span>
-        <div className="composer-segmented" role="radiogroup" aria-labelledby="model-menu-effort-label" ref={effortRef}>
-          {efforts.map((entry) => <button
-            key={entry.reasoningEffort}
-            type="button"
-            role="radio"
-            aria-checked={entry.reasoningEffort === effort}
-            title={entry.description}
-            onClick={() => { onEffort(entry.reasoningEffort); close(); }}
-          >{effortLabel(entry.reasoningEffort)}</button>)}
+        <div className="model-menu-effort-heading">
+          <label htmlFor="model-menu-effort-slider">Reasoning effort</label>
+          <output htmlFor="model-menu-effort-slider">{effortLabel(effort)}</output>
         </div>
+        <input
+          ref={effortRef}
+          id="model-menu-effort-slider"
+          className="model-menu-effort-slider"
+          type="range"
+          min={0}
+          max={efforts.length - 1}
+          step={1}
+          value={effortSliderPosition(efforts, effort)}
+          aria-label={`Reasoning effort for ${chosenModel.displayName}`}
+          aria-valuetext={effortLabel(effort)}
+          title={efforts.find((entry) => entry.reasoningEffort === effort)?.description}
+          disabled={efforts.length < 2}
+          onChange={(event) => {
+            const nextEffort = effortAtSliderPosition(efforts, Number(event.currentTarget.value));
+            if (nextEffort !== undefined) onEffort(nextEffort);
+          }}
+        />
       </div>}
       <button type="button" className="composer-menu-footer" data-menu-option onClick={() => { close(); onManage(); }}>Manage models…</button>
     </MenuBody>}
