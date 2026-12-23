@@ -464,6 +464,30 @@ test("Claude Code starts without API credentials, so the subscription login is t
   assert.equal(environment.PATH, "C:\\bin");
 });
 
+test("Claude Code reaches Roqer's tools on this computer directly, not through a proxy", () => {
+  const unset = claudeChildEnvironment({ HTTP_PROXY: "http://proxy:8080" });
+  assert.equal(unset.NO_PROXY, "127.0.0.1");
+  assert.equal(unset.no_proxy, "127.0.0.1");
+  assert.equal(unset.HTTP_PROXY, "http://proxy:8080");
+
+  const listed = claudeChildEnvironment({ NO_PROXY: ".corp.example, localhost" });
+  assert.equal(listed.NO_PROXY, ".corp.example,localhost,127.0.0.1");
+  assert.equal(listed.no_proxy, listed.NO_PROXY);
+
+  // Claude Code reads no_proxy before NO_PROXY, so that list is the one kept.
+  const both = claudeChildEnvironment({ NO_PROXY: "*", no_proxy: "internal" });
+  assert.equal(both.no_proxy, "internal,127.0.0.1");
+  assert.equal(both.NO_PROXY, both.no_proxy);
+
+  // Windows names are not case-sensitive, and the user's own spelling is what a copy of them holds.
+  const spelled = claudeChildEnvironment({ No_Proxy: "internal" });
+  assert.equal(spelled.No_Proxy, undefined);
+  assert.equal(spelled.NO_PROXY, "internal,127.0.0.1");
+
+  // "*" already turns the proxy off everywhere.
+  assert.equal(claudeChildEnvironment({ NO_PROXY: "*" }).NO_PROXY, "*");
+});
+
 test("signing out of Claude runs `claude auth logout` and confirms it with a fresh status read", async () => {
   const script = scripted(statusStep(SIGNED_IN), (child) => child.finish(0), statusStep({ loggedIn: false, authMethod: "none" }, 1));
   const client = new ClaudeCodeClient({ spawnProcess: script.spawnProcess });
