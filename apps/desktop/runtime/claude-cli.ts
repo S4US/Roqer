@@ -210,6 +210,9 @@ type PendingLogin = {
  *   so the row showed the Console message, and Connect could not help since
  *   the token still came first. Without it Claude Code uses the login it
  *   stored, or asks for one.
+ * - Roqer's tools are served on 127.0.0.1, so that address skips the user's
+ *   proxy. Claude Code otherwise asks the proxy for it, cannot connect, and
+ *   the run ends with "Claude Code did not load the Roqer tools."
  */
 export function claudeChildEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const child: NodeJS.ProcessEnv = { ...environment, CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: "0" };
@@ -217,7 +220,21 @@ export function claudeChildEnvironment(environment: NodeJS.ProcessEnv): NodeJS.P
   delete child.ANTHROPIC_API_KEY;
   delete child.ANTHROPIC_AUTH_TOKEN;
   delete child.CLAUDE_CODE_OAUTH_TOKEN;
+  skipProxyForLoopback(child);
   return child;
+}
+
+/** Add 127.0.0.1 to the hosts reached without a proxy, keeping the user's own. */
+function skipProxyForLoopback(environment: NodeJS.ProcessEnv): void {
+  // Windows names are not case-sensitive, so any spelling of the name counts.
+  const names = Object.keys(environment).filter((name) => name.toLowerCase() === "no_proxy");
+  // Claude Code reads one list: no_proxy, or NO_PROXY when that is empty.
+  const list = [environment.no_proxy, environment.NO_PROXY, ...names.map((name) => environment[name])].find(Boolean) ?? "";
+  const hosts = list.split(/[\s,]+/).filter(Boolean);
+  // "*" already skips the proxy for everything.
+  if (hosts.includes("*")) return;
+  for (const name of names) delete environment[name];
+  environment.NO_PROXY = environment.no_proxy = [...new Set([...hosts, "127.0.0.1"])].join(",");
 }
 
 export class ClaudeCodeClient implements ClaudeLauncher {
