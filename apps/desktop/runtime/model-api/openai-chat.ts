@@ -12,7 +12,7 @@ import {
 import type { CustomServiceTier } from "../../shared/custom-providers";
 import type { TurnTransport } from "../agent-loop";
 import {
-  assembledToolCall, DEFAULT_REQUEST_TIMEOUT_MS, endpointRefusal, endpointUrl, fetchWithin, frameData, interruptedStream,
+  appHeaders, assembledToolCall, DEFAULT_REQUEST_TIMEOUT_MS, endpointRefusal, endpointUrl, fetchWithin, frameData, interruptedStream,
   isRecord, MAX_TOOL_ARGUMENT_CHARACTERS, MAX_TOOL_CALLS_PER_TURN, messageKey, oversizedToolCall, readErrorBody,
   serverSentFrames, streamFailure, tooManyToolCalls, turnKey, usableCallId,
 } from "./http";
@@ -362,6 +362,7 @@ export class OpenAiChatTurns implements TurnTransport {
           ...(apiKey === null ? {} : { authorization: `Bearer ${apiKey}` }),
           "content-type": "application/json",
           accept: "text/event-stream",
+          ...appHeaders(this.options.baseUrl),
         },
         body: JSON.stringify(body),
       }, signal, this.timeoutMs, label);

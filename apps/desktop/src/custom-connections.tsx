@@ -42,11 +42,12 @@ const FORMAT_LABELS: Record<CustomApiFormat, string> = {
 type Preset = Readonly<{ name: string; format: CustomApiFormat; baseUrl: string; local?: boolean }>;
 
 /** Where most people's models already live. Choosing one only fills the fields. */
-const PRESETS: readonly Preset[] = [
+export const PRESETS: readonly Preset[] = [
   // Responses, where OpenAI's reasoning models keep their thinking between tool calls.
   { name: "OpenAI", format: "openai-responses", baseUrl: "https://api.openai.com/v1" },
   { name: "Anthropic", format: "anthropic", baseUrl: "https://api.anthropic.com/v1" },
   { name: "OpenRouter", format: "openai", baseUrl: "https://openrouter.ai/api/v1" },
+  { name: "TrustedRouter", format: "openai", baseUrl: "https://api.trustedrouter.com/v1" },
   { name: "DeepSeek", format: "openai", baseUrl: "https://api.deepseek.com/v1" },
   { name: "Ollama", format: "openai", baseUrl: "http://localhost:11434/v1", local: true },
   { name: "LM Studio", format: "openai", baseUrl: "http://localhost:1234/v1", local: true },
@@ -105,6 +106,17 @@ const rowKey = () => `row-${nextRowKey++}`;
 
 function emptyDraft(): Draft {
   return { name: "", format: "openai", baseUrl: "", apiKey: "", removeKey: false, hasKey: false, models: [] };
+}
+
+/** A draft moved to a preset's endpoint. A key typed for another endpoint stays behind. */
+export function withPreset(draft: Draft, preset: Preset): Draft {
+  return {
+    ...draft,
+    name: draft.name.trim() === "" || PRESETS.some((entry) => entry.name === draft.name.trim()) ? preset.name : draft.name,
+    format: preset.format,
+    baseUrl: preset.baseUrl,
+    apiKey: preset.baseUrl === draft.baseUrl.trim() ? draft.apiKey : "",
+  };
 }
 
 function draftModel(model?: CustomModel, key = rowKey()): DraftModel {
@@ -293,16 +305,12 @@ export function EndpointPage({ connection, onBack, onSaved, onRemoved, onDirtyCh
   });
 
   const applyPreset = (preset: Preset) => {
-    update({
-      name: draft.name.trim() === "" || PRESETS.some((entry) => entry.name === draft.name.trim()) ? preset.name : draft.name,
-      format: preset.format,
-      baseUrl: preset.baseUrl,
-    });
+    update(withPreset(draft, preset));
     setShowEndpoint(false);
   };
 
   const chooseOther = () => {
-    if (activePreset !== undefined) update({ baseUrl: "" });
+    if (activePreset !== undefined) update({ baseUrl: "", apiKey: "" });
     setShowEndpoint(true);
   };
 
