@@ -268,6 +268,15 @@ export function streamFailure(error: unknown, label: string, apiKey: string | nu
   return isTransientStreamError(error) ? new TransientTurnError(message) : new Error(message);
 }
 
+export function isTrustedRouter(baseUrl: string): boolean {
+  return new URL(baseUrl).hostname === "api.trustedrouter.com";
+}
+
+/** TrustedRouter reads `X-Title` as the app a request came from. No other endpoint is sent it. */
+export function appHeaders(baseUrl: string): Record<string, string> {
+  return isTrustedRouter(baseUrl) ? { "x-title": "Roqer" } : {};
+}
+
 export function endpointUrl(baseUrl: string, relative: string): string {
   return new URL(relative, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`).toString();
 }

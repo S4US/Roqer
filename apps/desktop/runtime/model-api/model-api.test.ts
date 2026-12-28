@@ -98,6 +98,22 @@ test("an OpenAI-compatible turn sends the key and effort, and the right output f
   assert.equal("max_completion_tokens" in sent[1].body, false);
 });
 
+test("TrustedRouter is told which app a request is from, in every format, and no other endpoint is", async () => {
+  const done = { frames: [json({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }), "[DONE]"] };
+  const titles = async (baseUrl: string) => {
+    const { fetch, sent } = endpoint([done, done, done]);
+    const options = { baseUrl, apiKey: "sk-test-1234567890", label: "Endpoint", reasoning: false, fetch };
+    for (const turns of [new OpenAiChatTurns(options), new OpenAiResponsesTurns(options), new AnthropicMessagesTurns(options)]) {
+      // Only what was sent matters here; the scripted answer is a chat completion.
+      await collect(turns.streamTurn(REQUEST, new AbortController().signal)).catch(() => undefined);
+    }
+    return sent.map((request) => request.headers["x-title"]);
+  };
+  assert.deepEqual(await titles("https://api.trustedrouter.com/v1"), ["Roqer", "Roqer", "Roqer"]);
+  assert.deepEqual(await titles("https://openrouter.ai/api/v1"), [undefined, undefined, undefined]);
+  assert.deepEqual(await titles("https://api.trustedrouter.com.example/v1"), [undefined, undefined, undefined]);
+});
+
 test("a service tier is sent only when the model asks for one, and the tier that served is reported", async () => {
   const flexServed = {
     frames: [

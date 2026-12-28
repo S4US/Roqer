@@ -17,7 +17,7 @@ import {
 import type { ProviderModel, ProviderModelCatalog, ProviderStatus } from "../shared/provider";
 import type { TurnTransport } from "./agent-loop";
 import { AnthropicMessagesTurns, ANTHROPIC_VERSION } from "./model-api/anthropic-messages";
-import { endpointUrl, fetchWithin, isRecord, refusalMessage } from "./model-api/http";
+import { appHeaders, endpointUrl, fetchWithin, isRecord, isTrustedRouter, refusalMessage } from "./model-api/http";
 import { OpenAiChatTurns } from "./model-api/openai-chat";
 import { OpenAiResponsesTurns } from "./model-api/openai-responses";
 
@@ -193,7 +193,14 @@ export async function testCustomModel(options: CustomTransportOptions): Promise<
   }
 }
 
-const MAX_IMPORTED_MODELS = 500;
+/** Enough for a relay's whole list: TrustedRouter alone lists more than 700 text models. */
+const MAX_IMPORTED_MODELS = 2_000;
+
+/** Where an endpoint lists its models. TrustedRouter's list also has image, audio and embedding models unless asked for text. */
+function modelListPath(connection: CustomConnection): string {
+  if (connection.format === "anthropic") return "models?limit=1000";
+  return isTrustedRouter(connection.baseUrl) ? "models?output_modalities=text" : "models";
+}
 
 /** The model ids the endpoint lists, for the user to choose from. */
 export async function listEndpointModels(
@@ -201,14 +208,14 @@ export async function listEndpointModels(
   apiKey: string | null,
   fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<CustomModelImportResult> {
-  const headers: Record<string, string> = { accept: "application/json" };
+  const headers: Record<string, string> = { accept: "application/json", ...appHeaders(connection.baseUrl) };
   if (connection.format === "anthropic") {
     headers["anthropic-version"] = ANTHROPIC_VERSION;
     if (apiKey !== null) headers["x-api-key"] = apiKey;
   } else if (apiKey !== null) {
     headers.authorization = `Bearer ${apiKey}`;
   }
-  const url = endpointUrl(connection.baseUrl, connection.format === "anthropic" ? "models?limit=1000" : "models");
+  const url = endpointUrl(connection.baseUrl, modelListPath(connection));
   const controller = new AbortController();
   try {
     const opened = await fetchWithin(fetchImpl, url, { method: "GET", headers }, controller.signal, TEST_TIMEOUT_MS, connection.name);

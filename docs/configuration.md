@@ -264,6 +264,11 @@ is still working and never reach the reply. If the endpoint refuses summaries,
 encrypted reasoning, or reasoning sent back, Roqer stops sending that part for
 the rest of the run.
 
+The [TrustedRouter](https://trustedrouter.com?utm_source=roqer) preset is an
+OpenAI-compatible endpoint. **Find models** reads its text models, and requests
+to it carry `X-Title: Roqer`, which tells TrustedRouter which app they are from.
+Roqer sends that header to no other endpoint.
+
 A model on an OpenAI-compatible or Responses endpoint can ask for a service
 tier in Settings: Flex, which is cheaper and slower, or Priority, which is
 faster and costs more. Roqer sends it as `service_tier`, and Standard sends

@@ -180,3 +180,23 @@ test("the endpoint's model list is read in either format, sorted and deduplicate
   const missing = await listEndpointModels(CONNECTION, null, listing({}, 404));
   assert.match(missing.ok ? "" : missing.message, /does not list its models/);
 });
+
+test("TrustedRouter's model list is asked for its text models and read whole", async () => {
+  const requests: Array<{ url: string; headers: Record<string, string> }> = [];
+  const data = Array.from({ length: 800 }, (_, index) => ({ id: `vendor/model-${String(index).padStart(3, "0")}` }));
+  const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+    requests.push({ url: String(url), headers: (init?.headers ?? {}) as Record<string, string> });
+    return new Response(JSON.stringify({ data }));
+  }) as typeof globalThis.fetch;
+
+  const trustedRouter: CustomConnection = { ...CONNECTION, name: "TrustedRouter", baseUrl: "https://api.trustedrouter.com/v1" };
+  const listed = await listEndpointModels(trustedRouter, "sk-tr-1234567890", fetchImpl);
+  assert.equal(listed.ok && listed.modelIds.length, 800);
+  assert.equal(listed.ok && listed.modelIds.at(-1), "vendor/model-799");
+  assert.equal(requests[0].url, "https://api.trustedrouter.com/v1/models?output_modalities=text");
+  assert.equal(requests[0].headers["x-title"], "Roqer");
+
+  await listEndpointModels(CONNECTION, "sk-or-1234567890", fetchImpl);
+  assert.equal(requests[1].url, "https://openrouter.ai/api/v1/models");
+  assert.equal("x-title" in requests[1].headers, false);
+});
